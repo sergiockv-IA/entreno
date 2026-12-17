@@ -1,9 +1,9 @@
 // Guarda la app en el teléfono para que abra sin internet.
 // Al publicar una versión nueva, sube VERSION para que el iPhone descargue los cambios.
-const VERSION = 'entreno-v1.1.1';
+const VERSION = 'entreno-v1.2.0';
 const ARCHIVOS = [
   './', 'index.html', 'estilos.css', 'manifest.webmanifest',
-  'js/app.js', 'js/parser.js', 'js/datos.js', 'js/temporizador.js',
+  'js/app.js', 'js/parser.js', 'js/datos.js', 'js/temporizador.js', 'js/comida.js',
   'iconos/icono-180.png', 'iconos/icono-192.png', 'iconos/icono-512.png',
 ];
 

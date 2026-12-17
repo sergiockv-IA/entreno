@@ -1,8 +1,9 @@
 import { leerRutina, esSesionRegistrable, _interno } from './parser.js';
 import * as D from './datos.js';
 import * as T from './temporizador.js';
+import { vistaComida } from './comida.js';
 
-const VERSION = '1.1.1';
+const VERSION = '1.2.0';
 const $vista = document.getElementById('vista');
 const claveEj = _interno.claveEjercicio;
 
@@ -164,6 +165,7 @@ function racha(ses) {
 
 const rutas = {
   hoy: vistaHoy,
+  comida: (...a) => vistaComida($vista, a, { cabecera, aviso, piePagina }),
   calendario: vistaCalendario,
   sesion: vistaSesion,
   entrenar: vistaEntrenar,

@@ -100,6 +100,11 @@ function aplicarLocal(d, e) {
     }
     const ya = d.registro.some(r => r._id === e.id);
     if (!ya) for (const x of e.series || []) d.registro.push({ fecha: e.fecha, sesion: e.sesion, ...x, _id: e.id });
+  } else if (e.tipo === 'comida') {
+    const al = d.alimentacion = d.alimentacion || { plan: [], opciones: [], config: {}, registro: [] };
+    let r = al.registro.find(x => x.Fecha === e.fecha && x.Comida === e.comida);
+    if (!r) { r = { Fecha: e.fecha, Comida: e.comida }; al.registro.push(r); }
+    Object.assign(r, { 'Opción': e.opcion, Extra: e.extra, Kcal: String(e.kcal), 'Proteína (g)': String(e.prot), Hecho: e.hecho, Actualizado: new Date().toISOString().slice(0, 16).replace('T', ' ') });
   } else if (e.tipo === 'evaluacion') {
     const m = d.evaluacion;
     let c = m[0].indexOf(e.columna);

@@ -114,8 +114,8 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: v
   background: rgba(14,14,16,.92); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
   border-top: 1px solid var(--borde);
 }
-.tabs a { display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 11px; color: var(--tenue); padding: 4px 12px; }
-.tabs a.activa { color: var(--texto); }
+.tabs a { display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 11px; color: var(--azul); padding: 4px 12px; }
+.tabs a.activa { color: var(--lima); font-weight: 600; }
 .tabs svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 body.entrenando .tabs { display: none; }
 body.entrenando .barra-accion { bottom: calc(var(--abajo) + 16px); }
@@ -233,5 +233,42 @@ label.campo-et { display: block; font-size: 13px; color: var(--suave); margin: 1
   max-width: 520px; margin: 0 auto; padding: 12px 16px; border-radius: 14px;
   background: #24262b; border: 1px solid var(--borde); font-size: 14px; box-shadow: 0 10px 30px rgba(0,0,0,.5);
 }
+/* Equipo (botones de peso) */
+.equipo { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.equipo button {
+  height: 32px; padding: 0 11px; border-radius: 999px; border: 1px solid #2b3a5f; background: rgba(91,140,255,.10);
+  color: var(--azul); font-size: 13px; font-weight: 600;
+}
+.equipo button.activo { background: var(--azul); color: #0b0b0c; border-color: var(--azul); }
+.fila-equipo { display: grid; grid-template-columns: 1fr 96px 40px; gap: 8px; margin-top: 8px; }
+
+/* Sugerencia de progresión */
+.sugerencia { margin-top: 8px; padding: 8px 10px; border-radius: 10px; font-size: 13px; line-height: 1.35; }
+.sugerencia.subir { background: rgba(198,242,90,.10); color: var(--lima); }
+.sugerencia.mantener { background: rgba(91,140,255,.10); color: var(--azul); }
+.sugerencia.repetir { background: rgba(245,185,74,.10); color: var(--ambar); }
+
+/* Récords */
+.record { display: flex; justify-content: space-between; gap: 10px; padding: 9px 0; border-bottom: 1px solid var(--borde); }
+.record:last-child { border-bottom: 0; }
+.record .nuevo { color: var(--lima); font-size: 12px; font-weight: 700; }
+.tarjeta.trofeo { border-color: #3b4a1a; background: linear-gradient(160deg, #1d2414 0%, #141416 70%); }
+
+/* Racha */
+.racha { display: flex; align-items: center; gap: 16px; }
+.racha .num { font-size: 40px; font-weight: 700; color: var(--lima); line-height: 1; }
+.segmentos { display: flex; gap: 4px; margin-top: 8px; }
+.segmentos i { flex: 1; height: 6px; border-radius: 3px; background: #26282c; }
+.segmentos i.ok { background: var(--lima); }
+.segmentos i.parcial { background: var(--ambar); }
+.alerta-suave { color: var(--ambar); font-size: 13px; margin-top: 10px; }
+
+/* Composición */
+.delta { font-size: 13px; font-weight: 600; margin-top: 2px; }
+.delta.bien { color: var(--lima); }
+.delta.mal { color: var(--ambar); }
+.delta.neutro { color: var(--azul); }
+.grid2 .tarjeta.sel { border-color: var(--azul); }
+
 .vacio { text-align: center; color: var(--suave); padding: 40px 10px; }
 .sync { font-size: 12px; color: var(--tenue); text-align: center; margin-top: 18px; }

@@ -2,7 +2,7 @@ import { leerRutina, esSesionRegistrable, _interno } from './parser.js';
 import * as D from './datos.js';
 import * as T from './temporizador.js';
 
-const VERSION = '1.1.0';
+const VERSION = '1.1.1';
 const $vista = document.getElementById('vista');
 const claveEj = _interno.claveEjercicio;
 
@@ -853,14 +853,24 @@ function vistaEvaluacion() {
 function vistaAjustes() {
   const c = D.config();
   let html = cabecera('Conexión', D.configurada() ? 'Conectada al Sheet' : 'Configura la conexión una vez', D.configurada() ? '#/mas' : '');
+  // En el iPhone, la app instalada no comparte datos con Safari: por eso se pega aquí el enlace de configuración.
   html += `<div class="tarjeta">
+    <label class="campo-et" style="margin-top:0">Pega aquí el enlace de configuración que te dio Claude</label>
+    <input class="campo izq" id="enlace" placeholder="https://sergiockv-ia.github.io/entreno/#/config?…" autocapitalize="off" autocorrect="off">
+    <div style="display:flex;gap:8px;margin-top:12px">
+      <button class="boton" id="pegar" style="flex:1">Pegar</button>
+      <button class="boton primario" id="conectar" style="flex:1">Conectar</button>
+    </div>
+  </div>
+  <h2>O llena los datos a mano</h2>
+  <div class="tarjeta">
     <label class="campo-et" style="margin-top:0">URL de la app web de Apps Script</label>
     <input class="campo izq" id="url" value="${esc(c.url || '')}" placeholder="https://script.google.com/macros/s/…/exec" autocapitalize="off" autocorrect="off">
     <label class="campo-et">Token</label>
     <input class="campo izq" id="token" value="${esc(c.token || '')}" autocapitalize="off" autocorrect="off">
     <button class="boton primario ancho" id="guardar-cfg" style="margin-top:14px">Guardar y probar</button>
   </div>
-  <div class="nota" style="margin:0 4px">Lo más fácil es abrir el enlace de configuración que te da Claude: llena estos campos solo.</div>`;
+  `;
   if (D.pendientes()) html += `<div class="tarjeta" style="margin-top:12px"><b>${D.pendientes()} registro(s) por enviar</b><button class="boton ancho" id="reintentar" style="margin-top:10px">Enviar ahora</button></div>`;
   if (D.configurada()) {
     html += `<h2>Mi equipo</h2><div class="tarjeta"><div class="meta">Aparece como botones en los ejercicios con peso: un toque llena los kg de las series que faltan.</div>
@@ -880,6 +890,20 @@ function vistaAjustes() {
       aviso('Equipo guardado ✓');
     };
   }
+  const enlace = document.getElementById('enlace');
+  document.getElementById('pegar').onclick = async () => {
+    try { enlace.value = (await navigator.clipboard.readText()).trim(); }
+    catch { aviso('No pude leer el portapapeles: mantén presionado el campo y elige Pegar.'); enlace.focus(); }
+  };
+  document.getElementById('conectar').onclick = async () => {
+    const txt = enlace.value.trim();
+    const i = txt.indexOf('?', txt.indexOf('#/config'));
+    const q = new URLSearchParams(i >= 0 ? txt.slice(i + 1) : '');
+    if (!q.get('u') || !q.get('t')) { aviso('Ese no parece el enlace de configuración. Debe contener "#/config?u=".'); return; }
+    D.guardar('cfg', { url: q.get('u'), token: q.get('t') });
+    const ok = await cargarDatos(true);
+    if (ok) location.hash = '#/hoy';
+  };
   document.getElementById('guardar-cfg').onclick = async () => {
     D.guardar('cfg', { url: document.getElementById('url').value.trim(), token: document.getElementById('token').value.trim() });
     const ok = await cargarDatos(true);

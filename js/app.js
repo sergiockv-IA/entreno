@@ -20,12 +20,25 @@ const MESES_L = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio',
 const fmtFecha = s => { const d = aFecha(s); return `${DIAS[d.getDay()]} ${d.getDate()} ${MESES[d.getMonth()]}`; };
 const lunes = d => { const x = new Date(d); x.setHours(0, 0, 0, 0); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x; };
 
+// Datos con valores por defecto: filas de sesión sin fecha válida (separadores, filas a medio escribir) se ignoran
+// y las listas que falten quedan vacías, para que ninguna vista falle por un Sheet incompleto.
+const FECHA_OK = /^\d{4}-\d{2}-\d{2}$/;
+function datos() {
+  const d = D.datos();
+  if (!d) return d;
+  d.sesiones = (Array.isArray(d.sesiones) ? d.sesiones : []).filter(s => s && FECHA_OK.test(String(s.Fecha || '')));
+  if (!Array.isArray(d.registro)) d.registro = [];
+  if (!Array.isArray(d.evaluacion)) d.evaluacion = [];
+  if (!Array.isArray(d.reglas)) d.reglas = [];
+  return d;
+}
+
 const tipo = s => s['Tipo de sesión'] || '';
 const estadoDe = s => (s.Estado || 'Pendiente').trim() || 'Pendiente';
 const claseEstado = e => ({ hecho: 'hecho', parcial: 'parcial', saltado: 'saltado' }[e.toLowerCase()] || 'pendiente');
 const dolorDe = s => { const k = Object.keys(s).find(k => k.startsWith('Dolor')); return k ? s[k] : ''; };
 const idSesion = s => encodeURIComponent(s.Fecha + '~' + tipo(s));
-const buscarSesion = id => { const [f, t] = decodeURIComponent(id).split('~'); return (D.datos()?.sesiones || []).find(s => s.Fecha === f && tipo(s) === t); };
+const buscarSesion = id => { const [f, t] = decodeURIComponent(id).split('~'); return (datos()?.sesiones || []).find(s => s.Fecha === f && tipo(s) === t); };
 const minutosDe = txt => {
   const t = String(txt || '').toLowerCase();
   let m = t.match(/(\d+(?:[.,]\d+)?)\s*h/); if (m) return Math.round(parseFloat(m[1].replace(',', '.')) * 60);
@@ -57,7 +70,7 @@ function inicialesEj(nombre) {
 /* ================= Historial ================= */
 
 function historialDe(clave) {
-  return (D.datos()?.registro || []).filter(r => claveEj(r.ejercicio) === clave);
+  return (datos()?.registro || []).filter(r => claveEj(r.ejercicio) === clave);
 }
 // Último valor registrado para la misma serie y lado
 function ultimoValor(clave, serie, lado, antesDe) {
@@ -124,7 +137,7 @@ function recordsDe(filas, previas) {
 
 // Mejores marcas históricas por ejercicio
 function mejoresMarcas() {
-  const reg = (D.datos()?.registro || []).filter(cuentaParaRecord);
+  const reg = (datos()?.registro || []).filter(cuentaParaRecord);
   const por = {};
   for (const r of reg) {
     const k = claveEj(r.ejercicio);
@@ -194,7 +207,7 @@ window.addEventListener('hashchange', () => { render.mismaRuta = location.hash =
 
 /* ---------- Hoy ---------- */
 function vistaHoy() {
-  const d = D.datos();
+  const d = datos();
   if (!d) { $vista.innerHTML = cabecera('Hoy') + '<div class="vacio">Cargando tu plan…</div>'; return; }
   const hoy = hoyISO();
   const ses = [...d.sesiones].sort((a, b) => a.Fecha.localeCompare(b.Fecha));
@@ -265,7 +278,7 @@ function filaSesion(s) {
 }
 
 function piePagina() {
-  const d = D.datos();
+  const d = datos();
   const n = D.pendientes();
   const leido = d?.leido ? new Date(d.leido) : null;
   return `<div class="sync">${D.esDemo() ? 'Modo demostración · ' : ''}${n ? `${n} registro(s) por enviar · ` : ''}${leido ? `Actualizado ${leido.toLocaleString('es', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}` : ''}</div>`;
@@ -283,8 +296,8 @@ function vistaSesion(id) {
   if (r.intro.length) html += `<div class="tarjeta nota">${esc(r.intro.join('\n'))}</div>`;
   html += r.bloques.map(bloqueLectura).join('');
 
-  const hechas = (D.datos().registro || []).filter(x => x.fecha === s.Fecha && x.sesion === tipo(s));
-  const recs = recordsDe(hechas, (D.datos().registro || []).filter(x => x.fecha < s.Fecha));
+  const hechas = (datos().registro || []).filter(x => x.fecha === s.Fecha && x.sesion === tipo(s));
+  const recs = recordsDe(hechas, (datos().registro || []).filter(x => x.fecha < s.Fecha));
   if (recs.length) {
     html += `<div class="tarjeta trofeo"><h3>🏆 ${recs.length === 1 ? 'Nuevo récord' : recs.length + ' récords nuevos'}</h3>
       ${recs.map(x => `<div class="record"><span>${esc(x.ejercicio)}</span><b style="color:var(--lima);white-space:nowrap">${esc(x.texto)}</b></div>`).join('')}</div>`;
@@ -595,7 +608,7 @@ function vistaCerrar(idConQuery) {
         }
       });
     }
-    const previas = (D.datos()?.registro || []).filter(x => x.fecha < s.Fecha);
+    const previas = (datos()?.registro || []).filter(x => x.fecha < s.Fecha);
     const recs = recordsDe(series.map(x => ({ ...x, fecha: s.Fecha })), previas);
     const res = await D.enviar({ tipo: 'sesion', fecha: s.Fecha, sesion: tipo(s), estado, dolor: estado === 'Saltado' ? '' : dolor, series });
     if (propia) D.guardar('activa', null);
@@ -607,7 +620,7 @@ function vistaCerrar(idConQuery) {
 
 /* ---------- Calendario ---------- */
 function vistaCalendario(mesTxt) {
-  const d = D.datos();
+  const d = datos();
   if (!d) { $vista.innerHTML = cabecera('Calendario') + '<div class="vacio">Cargando…</div>'; return; }
   // Acepta "AAAA-MM"; un mes fuera de rango (00, 13…) se normaliza y uno ilegible cae al mes actual
   const mt = /^(\d{4})-(\d{1,2})$/.exec(mesTxt || '');
@@ -636,7 +649,9 @@ function vistaCalendario(mesTxt) {
     const cls = ['dia', lista.length ? 'con-sesion' : '', f === hoy ? 'hoy' : ''].join(' ');
     const puntos = lista.map(s => `<span class="punto ${claseEstado(estadoDe(s))}"></span>`).join('');
     html += lista.length
-      ? `<a class="${cls}" href="#/sesion/${idSesion(lista[0])}">${dia}<span style="display:flex;gap:3px">${puntos}</span></a>`
+      ? lista.length === 1
+        ? `<a class="${cls}" href="#/sesion/${idSesion(lista[0])}">${dia}<span style="display:flex;gap:3px">${puntos}</span></a>`
+        : `<a class="${cls}" href="#" data-ir-dia="${f}" aria-label="${lista.length} sesiones">${dia}<span style="display:flex;gap:3px">${puntos}</span></a>`
       : `<div class="${cls}">${dia}</div>`;
   }
   html += `</div></div>`;
@@ -645,14 +660,22 @@ function vistaCalendario(mesTxt) {
     <span class="chip"><span class="punto parcial" style="display:inline-block;margin-right:5px"></span>Parcial</span>
     <span class="chip"><span class="punto saltado" style="display:inline-block;margin-right:5px"></span>Saltado</span>
     <span class="chip"><span class="punto pendiente" style="display:inline-block;margin-right:5px"></span>Pendiente</span></div>`;
-  html += deMes.length ? deMes.map(filaSesion).join('') : '<div class="vacio">Sin sesiones este mes.</div>';
+  html += deMes.length ? deMes.map(s => `<div data-fecha="${s.Fecha}">${filaSesion(s)}</div>`).join('') : '<div class="vacio">Sin sesiones este mes.</div>';
   $vista.innerHTML = html;
+  // Día con varias sesiones: lleva a sus filas en la lista de abajo y las resalta
+  $vista.querySelectorAll('[data-ir-dia]').forEach(a => a.onclick = e => {
+    e.preventDefault();
+    const filas = [...$vista.querySelectorAll(`[data-fecha="${a.dataset.irDia}"]`)];
+    if (!filas.length) return;
+    filas[0].scrollIntoView({ behavior: 'smooth', block: 'center' });
+    filas.forEach(f => { f.style.transition = 'opacity .3s'; f.style.opacity = '.4'; setTimeout(() => { f.style.opacity = ''; }, 350); });
+  });
 }
 
 /* ---------- Progreso ---------- */
 let progresoSel = null, progresoModo = 'peso';
 function vistaProgreso() {
-  const d = D.datos();
+  const d = datos();
   if (!d) { $vista.innerHTML = cabecera('Progreso') + '<div class="vacio">Cargando…</div>'; return; }
   const ahora = new Date(), hoy = hoyISO();
   const mesPref = hoy.slice(0, 7);
@@ -809,7 +832,7 @@ function graficaLinea(pts, unidad = '', yMaxFijo = null, limite = null) {
 
 /* ---------- Más: evaluación, reglas, ajustes ---------- */
 function vistaMas() {
-  const d = D.datos();
+  const d = datos();
   let html = cabecera('Más');
   if (d) {
     const ev = d.evaluacion || [];
@@ -827,9 +850,13 @@ function vistaMas() {
 }
 
 function vistaEvaluacion() {
-  const d = D.datos();
+  const d = datos();
   if (!d) { location.hash = '#/mas'; return; }
   const ev = d.evaluacion;
+  if (!ev.length || !Array.isArray(ev[0]) || ev.length < 2) {
+    $vista.innerHTML = cabecera('Evaluación', '', '#/mas') + '<div class="vacio">El Sheet no tiene la tabla de evaluación (pruebas y unidades). Pídele a Claude que la cargue.</div>';
+    return;
+  }
   const enc = ev[0];
   // Primera columna (desde la 3.ª) sin datos; si no hay, se crea "Mes N"
   let col = -1;

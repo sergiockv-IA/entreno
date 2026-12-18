@@ -29,6 +29,16 @@ export function configDesdeEnlace() {
 
 export const datos = () => leer('datos', null);
 
+// Error devuelto por el Apps Script (respondió, pero con error). Se distingue de la falta de conexión.
+export class ErrorServidor extends Error {
+  constructor(detalle) {
+    super('El Apps Script respondió con un error: ' + detalle);
+    this.name = 'ErrorServidor';
+    this.detalle = detalle;
+  }
+}
+export const esErrorServidor = e => e instanceof ErrorServidor;
+
 async function llamar(cuerpo) {
   const { url, token } = config();
   // text/plain evita la petición previa CORS que Apps Script no responde
@@ -38,10 +48,23 @@ async function llamar(cuerpo) {
     body: JSON.stringify({ ...cuerpo, token }),
     redirect: 'follow',
   });
-  if (!r.ok) throw new Error('HTTP ' + r.status);
-  const j = await r.json();
-  if (!j.ok) throw new Error(j.error || 'Error del servidor');
+  if (!r.ok) throw new ErrorServidor(`HTTP ${r.status}${r.status === 404 ? ' (revisa la URL del Apps Script)' : ''}`);
+  const txt = await r.text();
+  let j;
+  try { j = JSON.parse(txt); }
+  catch {
+    // Suele pasar cuando el script falla antes de responder o la implementación no es pública (devuelve una página HTML)
+    throw new ErrorServidor('respuesta inesperada (no es JSON). Revisa que la implementación esté publicada con acceso "Cualquier persona".');
+  }
+  if (!j || !j.ok) throw new ErrorServidor((j && j.error) || 'error sin detalle');
   return j;
+}
+
+// Texto para el aviso tras un envío
+export function mensajeEnvio(res, textoOk) {
+  if (res.enviado) return textoOk;
+  if (res.error) return `⚠️ ${res.error} Quedó guardado en el teléfono; puedes reintentar en Más › Conexión.`;
+  return 'Sin conexión: se enviará cuando vuelva internet.';
 }
 
 export async function cargar() {
@@ -70,7 +93,8 @@ export async function enviar(envio) {
   const cola = leer('cola', []);
   cola.push(envio);
   guardar('cola', cola);
-  try { await sincronizar(); return { enviado: true }; } catch { return { enviado: false }; }
+  try { await sincronizar(); return { enviado: true }; }
+  catch (e) { return esErrorServidor(e) ? { enviado: false, error: e.message + '.' } : { enviado: false }; }
 }
 
 let sincronizando = null;

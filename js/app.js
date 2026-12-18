@@ -3,7 +3,7 @@ import * as D from './datos.js';
 import * as T from './temporizador.js';
 import { vistaComida } from './comida.js';
 
-const VERSION = '1.2.0';
+const VERSION = '1.2.3';
 const $vista = document.getElementById('vista');
 const claveEj = _interno.claveEjercicio;
 
@@ -599,8 +599,8 @@ function vistaCerrar(idConQuery) {
     const recs = recordsDe(series.map(x => ({ ...x, fecha: s.Fecha })), previas);
     const res = await D.enviar({ tipo: 'sesion', fecha: s.Fecha, sesion: tipo(s), estado, dolor: estado === 'Saltado' ? '' : dolor, series });
     if (propia) D.guardar('activa', null);
-    const base = res.enviado ? 'Guardado en el Sheet ✓' : 'Sin conexión: se enviará cuando vuelva internet.';
-    aviso(recs.length ? `🏆 ${recs.length === 1 ? 'Nuevo récord' : recs.length + ' récords nuevos'} · ${base}` : base, recs.length ? 4000 : 2600);
+    const base = D.mensajeEnvio(res, 'Guardado en el Sheet ✓');
+    aviso(recs.length ? `🏆 ${recs.length === 1 ? 'Nuevo récord' : recs.length + ' récords nuevos'} · ${base}` : base, res.error ? 6000 : recs.length ? 4000 : 2600);
     location.hash = '#/sesion/' + id;
   };
 }
@@ -609,9 +609,12 @@ function vistaCerrar(idConQuery) {
 function vistaCalendario(mesTxt) {
   const d = D.datos();
   if (!d) { $vista.innerHTML = cabecera('Calendario') + '<div class="vacio">Cargando…</div>'; return; }
-  const base = mesTxt ? aFecha(mesTxt + '-01') : new Date();
+  // Acepta "AAAA-MM"; un mes fuera de rango (00, 13…) se normaliza y uno ilegible cae al mes actual
+  const mt = /^(\d{4})-(\d{1,2})$/.exec(mesTxt || '');
+  const base = mt ? new Date(+mt[1], +mt[2] - 1, 1) : new Date();
   const y = base.getFullYear(), m = base.getMonth();
   const prev = new Date(y, m - 1, 1), sig = new Date(y, m + 1, 1);
+  const mesRuta = x => `#/calendario/${x.getFullYear()}-${pad(x.getMonth() + 1)}`;
   const deMes = d.sesiones.filter(s => s.Fecha.startsWith(`${y}-${pad(m + 1)}`)).sort((a, b) => a.Fecha.localeCompare(b.Fecha));
   const porDia = {};
   deMes.forEach(s => (porDia[+s.Fecha.slice(8)] = porDia[+s.Fecha.slice(8)] || []).push(s));
@@ -619,9 +622,9 @@ function vistaCalendario(mesTxt) {
   const hechas = deMes.filter(s => ['hecho', 'parcial'].includes(claseEstado(estadoDe(s)))).length;
   let html = cabecera('Calendario', `${hechas} de ${deMes.length} sesiones hechas`);
   html += `<div class="tarjeta"><div class="mes-nav">
-    <a class="volver" href="#/calendario/${y}-${pad(m)}" style="${prev ? '' : ''}" onclick="location.hash='#/calendario/${prev.getFullYear()}-${pad(prev.getMonth() + 1)}';return false">${icono.atras}</a>
+    <a class="volver" href="${mesRuta(prev)}" aria-label="Mes anterior">${icono.atras}</a>
     <b>${MESES_L[m]} ${y}</b>
-    <a class="volver" href="#" onclick="location.hash='#/calendario/${sig.getFullYear()}-${pad(sig.getMonth() + 1)}';return false" style="transform:scaleX(-1)">${icono.atras}</a></div>
+    <a class="volver" href="${mesRuta(sig)}" aria-label="Mes siguiente" style="transform:scaleX(-1)">${icono.atras}</a></div>
     <div class="cal">${['L', 'M', 'M', 'J', 'V', 'S', 'D'].map(x => `<div class="dsem">${x}</div>`).join('')}`;
   const primero = (new Date(y, m, 1).getDay() + 6) % 7;
   const diasMes = new Date(y, m + 1, 0).getDate();
@@ -831,7 +834,13 @@ function vistaEvaluacion() {
   // Primera columna (desde la 3.ª) sin datos; si no hay, se crea "Mes N"
   let col = -1;
   for (let c = 2; c < enc.length; c++) if (ev.slice(1).every(f => !f[c])) { col = c; break; }
-  const nombreCol = col >= 0 ? enc[col] : `Mes ${enc.length - 2}`;
+  // Nombre nuevo: siguiente "Mes N" que no exista (antes repetía el último y sobrescribía el mes 2)
+  let nombreCol = col >= 0 ? enc[col] : '';
+  if (!nombreCol) {
+    let n = Math.max(0, ...enc.map(h => +((/^mes\s*(\d+)$/i.exec(String(h).trim()) || [])[1] || 0))) + 1;
+    while (enc.includes(`Mes ${n}`)) n++;
+    nombreCol = `Mes ${n}`;
+  }
   const colPrev = (col >= 0 ? col : enc.length) - 1;
   let html = cabecera('Evaluación', `Columna: ${esc(nombreCol)}`, '#/mas');
   html += `<div class="tarjeta">` + ev.slice(1).map((f, i) => `
@@ -847,7 +856,7 @@ function vistaEvaluacion() {
     if (!Object.keys(valores).length) { aviso('Escribe al menos un resultado.'); return; }
     ev2.target.disabled = true;
     const res = await D.enviar({ tipo: 'evaluacion', columna: nombreCol, valores });
-    aviso(res.enviado ? 'Evaluación guardada ✓' : 'Sin conexión: se enviará cuando vuelva internet.');
+    aviso(D.mensajeEnvio(res, 'Evaluación guardada ✓'), res.error ? 6000 : 2600);
     location.hash = '#/mas';
   };
 }
@@ -912,7 +921,7 @@ function vistaAjustes() {
     if (ok) location.hash = '#/hoy';
   };
   const re = document.getElementById('reintentar');
-  if (re) re.onclick = async () => { try { await D.sincronizar(); aviso('Enviado ✓'); } catch (e) { aviso('No se pudo enviar: ' + e.message); } render(); };
+  if (re) re.onclick = async () => { try { await D.sincronizar(); aviso('Enviado ✓'); } catch (e) { aviso('No se pudo enviar. ' + (D.esErrorServidor(e) ? e.message : 'Sin conexión.'), 6000); } render(); };
 }
 
 function filaEquipo(q) {
@@ -933,12 +942,14 @@ async function cargarDatos(avisar = false) {
     if (!location.hash.startsWith('#/entrenar') && !location.hash.startsWith('#/cerrar') && !location.hash.startsWith('#/evaluacion')) render();
     return true;
   } catch (e) {
-    if (avisar || !D.datos()) aviso('No pude leer el Sheet: ' + e.message, 4000);
+    // Un error del Apps Script se avisa siempre; la falta de conexión solo si se pidió actualizar o no hay datos
+    if (D.esErrorServidor(e)) aviso('No pude leer el Sheet. ' + e.message, 6000);
+    else if (avisar || !D.datos()) aviso('No pude leer el Sheet: sin conexión (' + e.message + ').', 4000);
     return false;
   }
 }
 
-window.addEventListener('online', () => D.sincronizar().catch(() => {}));
+window.addEventListener('online', () => D.sincronizar().catch(e => { if (D.esErrorServidor(e)) aviso('No se pudo enviar. ' + e.message, 6000); }));
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && !document.body.classList.contains('entrenando')) cargarDatos(); });
 document.addEventListener('touchstart', T.desbloquearAudio, { once: true, passive: true });
 

@@ -260,7 +260,7 @@ function vistaHoy(d) {
   ctx.vista.querySelectorAll('.com-check').forEach(b => b.onclick = async () => {
     const it = dia.comidas[+b.dataset.i];
     const res = await D.enviar(envioComida(f, it, !it.hecho));
-    if (!res.enviado) ctx.aviso('Sin conexión: se enviará cuando vuelva internet.');
+    if (!res.enviado) ctx.aviso(D.mensajeEnvio(res, ''), res.error ? 6000 : 2600);
     vistaHoy(D.datos());
   });
 }
@@ -335,7 +335,7 @@ function vistaCambiar(d, nombre) {
     cambio = null;
     ctx.aviso('Guardado ✓');
     location.hash = '#/comida';
-    envio.then(res => { if (!res.enviado) ctx.aviso('Sin conexión: se enviará cuando vuelva internet.'); });
+    envio.then(res => { if (!res.enviado) ctx.aviso(D.mensajeEnvio(res, ''), res.error ? 6000 : 2600); });
   };
 }
 

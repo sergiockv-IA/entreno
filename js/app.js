@@ -3,7 +3,7 @@ import * as D from './datos.js';
 import * as T from './temporizador.js';
 import { vistaComida } from './comida.js';
 
-const VERSION = '1.2.0';
+const VERSION = '1.2.2';
 const $vista = document.getElementById('vista');
 const claveEj = _interno.claveEjercicio;
 
@@ -599,7 +599,7 @@ function vistaCerrar(idConQuery) {
     const recs = recordsDe(series.map(x => ({ ...x, fecha: s.Fecha })), previas);
     const res = await D.enviar({ tipo: 'sesion', fecha: s.Fecha, sesion: tipo(s), estado, dolor: estado === 'Saltado' ? '' : dolor, series });
     if (propia) D.guardar('activa', null);
-    const base = res.enviado ? 'Guardado en el Sheet ✓' : 'Sin conexión: se enviará cuando vuelva internet.';
+    const base = res.enviado ? 'Guardado en el Sheet ✓' : D.avisoNoEnviado(res);
     aviso(recs.length ? `🏆 ${recs.length === 1 ? 'Nuevo récord' : recs.length + ' récords nuevos'} · ${base}` : base, recs.length ? 4000 : 2600);
     location.hash = '#/sesion/' + id;
   };
@@ -847,7 +847,7 @@ function vistaEvaluacion() {
     if (!Object.keys(valores).length) { aviso('Escribe al menos un resultado.'); return; }
     ev2.target.disabled = true;
     const res = await D.enviar({ tipo: 'evaluacion', columna: nombreCol, valores });
-    aviso(res.enviado ? 'Evaluación guardada ✓' : 'Sin conexión: se enviará cuando vuelva internet.');
+    aviso(res.enviado ? 'Evaluación guardada ✓' : D.avisoNoEnviado(res), res.rechazado ? 4500 : undefined);
     location.hash = '#/mas';
   };
 }
@@ -874,6 +874,11 @@ function vistaAjustes() {
   </div>
   `;
   if (D.pendientes()) html += `<div class="tarjeta" style="margin-top:12px"><b>${D.pendientes()} registro(s) por enviar</b><button class="boton ancho" id="reintentar" style="margin-top:10px">Enviar ahora</button></div>`;
+  const rech = D.rechazados();
+  if (rech.length) html += `<div class="tarjeta" style="margin-top:12px"><b>${rech.length} registro(s) rechazados por el Sheet</b>
+    <div class="meta">No se guardaron y ya no bloquean los demás envíos.</div>
+    ${rech.map(r => `<div class="meta">· ${esc(r.envio.fecha || '')} ${esc(r.envio.sesion || r.envio.comida || r.envio.columna || r.envio.tipo)}: ${esc(r.error)}</div>`).join('')}
+    <button class="boton ancho" id="descartar-rech" style="margin-top:10px">Descartar</button></div>`;
   if (D.configurada()) {
     html += `<h2>Mi equipo</h2><div class="tarjeta"><div class="meta">Aparece como botones en los ejercicios con peso: un toque llena los kg de las series que faltan.</div>
       <div id="lista-equipo">${equipo().map((q, i) => filaEquipo(q, i)).join('')}</div>
@@ -911,8 +916,10 @@ function vistaAjustes() {
     const ok = await cargarDatos(true);
     if (ok) location.hash = '#/hoy';
   };
+  const dr = document.getElementById('descartar-rech');
+  if (dr) dr.onclick = () => { D.descartarRechazados(); render(); };
   const re = document.getElementById('reintentar');
-  if (re) re.onclick = async () => { try { await D.sincronizar(); aviso('Enviado ✓'); } catch (e) { aviso('No se pudo enviar: ' + e.message); } render(); };
+  if (re) re.onclick = async () => { try { await D.sincronizar(); aviso(D.rechazados().length ? 'Enviado. Hay registros rechazados por el Sheet.' : 'Enviado ✓'); } catch (e) { aviso('No se pudo enviar: ' + e.message); } render(); };
 }
 
 function filaEquipo(q) {

@@ -1,6 +1,6 @@
 // Datos: configuración, caché local, cola de envíos sin conexión y comunicación con el Apps Script.
 
-const K = { cfg: 'entreno.cfg', datos: 'entreno.datos', cola: 'entreno.cola', activa: 'entreno.activa' };
+const K = { cfg: 'entreno.cfg', datos: 'entreno.datos', cola: 'entreno.cola', activa: 'entreno.activa', rechazados: 'entreno.rechazados' };
 
 export function leer(clave, def = null) {
   try { const v = localStorage.getItem(K[clave] || clave); return v ? JSON.parse(v) : def; } catch { return def; }
@@ -40,8 +40,24 @@ async function llamar(cuerpo) {
   });
   if (!r.ok) throw new Error('HTTP ' + r.status);
   const j = await r.json();
-  if (!j.ok) throw new Error(j.error || 'Error del servidor');
+  if (!j.ok) {
+    // El servidor respondió pero no aceptó el envío: no es un problema de conexión
+    const e = new Error(j.error || 'Error del servidor');
+    e.rechazado = true;
+    throw e;
+  }
   return j;
+}
+
+// Envíos recientes (en memoria) para volver a aplicarlos si una lectura del Sheet
+// empezó antes de que el servidor los registrara.
+let secuencia = 0;
+let recientes = [];          // { n, envio }
+const lecturas = new Set();  // secuencia al iniciar cada lectura en curso
+
+function podarRecientes() {
+  const min = lecturas.size ? Math.min(...lecturas) : secuencia;
+  recientes = recientes.filter(r => r.n > min);
 }
 
 export async function cargar() {
@@ -52,11 +68,20 @@ export async function cargar() {
     guardar('datos', d);
     return d;
   }
-  await sincronizar();
-  const j = await llamar({ tipo: 'leer' });
-  // Volver a aplicar lo que siga en cola para no "perder" registros recién hechos
+  // Si el envío falla (sin conexión) igual se intenta leer; lo pendiente se vuelve a aplicar abajo.
+  try { await sincronizar(); } catch {}
+  const desde = secuencia;
+  lecturas.add(desde);
+  let j;
+  try { j = await llamar({ tipo: 'leer' }); } finally { lecturas.delete(desde); }
+  // Volver a aplicar lo que siga en cola y lo enviado mientras se leía,
+  // para no "perder" registros o checks recién hechos.
   const d = j.datos;
-  for (const e of leer('cola', [])) aplicarLocal(d, e);
+  const cola = leer('cola', []);
+  for (const e of cola) aplicarLocal(d, e);
+  const enCola = new Set(cola.map(e => e.id));
+  for (const r of recientes) if (r.n > desde && !enCola.has(r.envio.id)) aplicarLocal(d, r.envio);
+  podarRecientes();
   guardar('datos', d);
   return d;
 }
@@ -67,11 +92,19 @@ export async function enviar(envio) {
   const d = datos();
   if (d) { aplicarLocal(d, envio); guardar('datos', d); }
   if (esDemo()) return { enviado: true };
+  recientes.push({ n: ++secuencia, envio });
   const cola = leer('cola', []);
   cola.push(envio);
   guardar('cola', cola);
-  try { await sincronizar(); return { enviado: true }; } catch { return { enviado: false }; }
+  try { await sincronizar(); } catch { return { enviado: false }; }
+  const r = rechazados().find(x => x.envio.id === envio.id);
+  return r ? { enviado: false, rechazado: r.error } : { enviado: true };
 }
+
+// Mensaje para el usuario cuando un envío no llegó al Sheet.
+export const avisoNoEnviado = res => res.rechazado
+  ? 'El Sheet rechazó el registro: ' + res.rechazado + '. Revísalo en Más.'
+  : 'Sin conexión: se enviará cuando vuelva internet.';
 
 let sincronizando = null;
 export function sincronizar() {
@@ -80,15 +113,33 @@ export function sincronizar() {
   sincronizando = (async () => {
     let cola = leer('cola', []);
     while (cola.length) {
-      const j = await llamar(cola[0]);
-      cola = leer('cola', []).slice(1);
+      const envio = cola[0];
+      let j = null;
+      try {
+        j = await llamar(envio);
+      } catch (e) {
+        // Sin conexión: se deja en cola. Rechazado por el Sheet: se aparta para no bloquear el resto.
+        if (!e.rechazado) throw e;
+        apartar(envio, e.message);
+      }
+      cola = leer('cola', []).filter(x => x.id !== envio.id);
       guardar('cola', cola);
-      if (j.datos && !cola.length) guardar('datos', j.datos);
+      if (j && j.datos && !cola.length) guardar('datos', j.datos);
     }
   })().finally(() => { sincronizando = null; });
   return sincronizando;
 }
 export const pendientes = () => leer('cola', []).length;
+
+// Envíos que el Sheet rechazó: se guardan aparte para que el usuario los vea y descarte.
+export const rechazados = () => leer('rechazados', []);
+function apartar(envio, error) {
+  const lista = rechazados().filter(x => x.envio.id !== envio.id);
+  lista.push({ envio, error, fecha: new Date().toISOString() });
+  guardar('rechazados', lista.slice(-20));
+  recientes = recientes.filter(r => r.envio.id !== envio.id);
+}
+export function descartarRechazados() { guardar('rechazados', null); }
 
 function aplicarLocal(d, e) {
   if (e.tipo === 'sesion') {

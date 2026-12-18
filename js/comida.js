@@ -180,7 +180,7 @@ export const REGLAS = [
 
 let ctx = null;               // { cabecera, aviso, piePagina, vista }
 let abierto = null;           // Semana: día expandido
-let semSel = null;            // Semana: 'A' o 'B' elegida
+let semSel = 0;               // Semana: 0 = esta semana, 1 = próxima
 let cambio = null;            // Cambiar comida: { clave, opcion, extra, texto }
 
 // En modo demostración se puede fijar el día con ?demo&hoy=AAAA-MM-DD
@@ -224,7 +224,7 @@ function vistaHoy(d) {
   const C = 2 * Math.PI * 44;
   const pPct = dia.protMeta ? Math.min(100, Math.round(dia.protLlevas / dia.protMeta * 100)) : 0;
 
-  let html = ctx.cabecera('Alimentación', `${fechaLarga(f)}${dia.semana ? ' · Semana ' + esc(dia.semana) : ''}`) + segmentos('hoy');
+  let html = ctx.cabecera('Alimentación', fechaLarga(f)) + segmentos('hoy');
   html += `<div class="tarjeta com-resumen">
     <div class="com-top">
       <div class="com-aro" role="img" aria-label="Faltan ${miles(falta)} kcal de ${miles(dia.meta)}">
@@ -330,41 +330,37 @@ function vistaCambiar(d, nombre) {
   ctx.vista.querySelector('#usar').onclick = async () => {
     const nuevo = { ...it, kcal, prot, extra: it.postEntreno ? cambio.extra : '' };
     nuevo.opcion = it.tipo ? cambio.opcion : (cambio.texto.trim() || it.plato);
-    const res = await D.enviar(envioComida(f, nuevo));
+    // Se guarda en local al instante; el Sheet se sincroniza en segundo plano.
+    const envio = D.enviar(envioComida(f, nuevo, true));
     cambio = null;
-    ctx.aviso(res.enviado ? 'Guardado en el Sheet ✓' : 'Sin conexión: se enviará cuando vuelva internet.');
+    ctx.aviso('Guardado ✓');
     location.hash = '#/comida';
+    envio.then(res => { if (!res.enviado) ctx.aviso('Sin conexión: se enviará cuando vuelva internet.'); });
   };
 }
 
 /* ---------- Semana ---------- */
-function semanasDelPlan(a) {
-  const g = {};
-  for (const p of a.plan) if (p.Fecha) { const l = lunesDe(p.Fecha); g[l] = g[l] || (p.Semana || '').trim(); }
-  return Object.keys(g).sort().map(l => ({ lunes: l, letra: g[l] }));
-}
+// Semanas de lunes a domingo según la columna Fecha de "Plan alimentación" (la columna Semana no se usa).
+const rangoSemana = l => {
+  const i = aFecha(l), fn = aFecha(sumarDias(l, 6));
+  return i.getMonth() === fn.getMonth() ? `${i.getDate()}–${fn.getDate()} ${MESES[fn.getMonth()]}` : `${i.getDate()} ${MESES[i.getMonth()]} – ${fn.getDate()} ${MESES[fn.getMonth()]}`;
+};
 
 function vistaSemana(d) {
   const a = alDe(d);
   const f = hoy();
   const lHoy = lunesDe(f);
-  const semanas = semanasDelPlan(a);
   const kExtra = cfg(a, 'kcal_extra_entreno');
-  const elegir = letra => {
-    const de = semanas.filter(s => s.letra === letra);
-    return de.find(s => s.lunes === lHoy) || de.find(s => s.lunes > lHoy) || de.at(-1) || null;
-  };
-  if (!semSel) semSel = (semanas.find(s => s.lunes === lHoy) || semanas.find(s => s.lunes > lHoy) || semanas.at(-1))?.letra || 'A';
-  const sem = elegir(semSel);
+  const lunes = sumarDias(lHoy, 7 * semSel);
+  const conPlan = a.plan.some(p => p.Fecha && lunesDe(p.Fecha) === lunes);
+  const sem = conPlan ? { lunes } : null;
 
   let html = ctx.cabecera('Alimentación', 'Un plato al día · almuerzo y cena (porción ¾)') + segmentos('semana');
-  const rango = sem ? (() => { const i = aFecha(sem.lunes), fn = aFecha(sumarDias(sem.lunes, 6));
-    return i.getMonth() === fn.getMonth() ? `${i.getDate()}–${fn.getDate()} ${MESES[fn.getMonth()]}` : `${i.getDate()} ${MESES[i.getMonth()]} – ${fn.getDate()} ${MESES[fn.getMonth()]}`; })() : '';
-  html += `<div class="com-semcab"><div class="meta">Semana${rango ? ` · <b style="color:var(--texto)">${rango}</b>` : ''}</div>
-    <div class="segmento">${['A', 'B'].map(L => `<button data-sem="${L}" class="${semSel === L ? 'activo' : ''}" aria-pressed="${semSel === L}">Sem. ${L}</button>`).join('')}</div></div>`;
+  html += `<div class="com-semcab"><div class="meta">${semSel ? 'Próxima' : 'Esta semana'} · <b style="color:var(--texto)">${rangoSemana(lunes)}</b></div>
+    <div class="segmento">${[[0, 'Esta semana'], [1, 'Próxima']].map(([n, t]) => `<button data-sem="${n}" class="${semSel === n ? 'activo' : ''}" aria-pressed="${semSel === n}">${t}</button>`).join('')}</div></div>`;
 
   if (!sem) {
-    html += `<div class="tarjeta meta">No hay ${semanas.length ? `semana ${esc(semSel)}` : 'plan'} en la hoja "Plan alimentación".</div>`;
+    html += `<div class="tarjeta meta">No hay platos para ${semSel ? 'la próxima semana' : 'esta semana'} (${rangoSemana(lunes)}) en la hoja "Plan alimentación".</div>`;
   } else {
     if (abierto === null || abierto.slice(0, 10) !== sem.lunes) abierto = sem.lunes + '|' + (lunesDe(f) === sem.lunes ? diasEntre(sem.lunes, f) : -1);
     const ab = +abierto.split('|')[1];
@@ -387,7 +383,7 @@ function vistaSemana(d) {
     }
   }
   ctx.vista.innerHTML = html + ctx.piePagina();
-  ctx.vista.querySelectorAll('[data-sem]').forEach(b => b.onclick = () => { semSel = b.dataset.sem; abierto = null; vistaSemana(D.datos()); });
+  ctx.vista.querySelectorAll('[data-sem]').forEach(b => b.onclick = () => { semSel = +b.dataset.sem; abierto = null; vistaSemana(D.datos()); });
   ctx.vista.querySelectorAll('[data-dia]').forEach(b => b.onclick = () => {
     const i = +b.dataset.dia;
     abierto = sem.lunes + '|' + (+abierto.split('|')[1] === i ? -1 : i);

@@ -257,11 +257,17 @@ function vistaHoy(d) {
   html += ctx.piePagina();
   ctx.vista.innerHTML = html;
 
-  ctx.vista.querySelectorAll('.com-check').forEach(b => b.onclick = async () => {
+  ctx.vista.querySelectorAll('.com-check').forEach(b => b.onclick = () => {
     const it = dia.comidas[+b.dataset.i];
-    const res = await D.enviar(envioComida(f, it, !it.hecho));
-    if (!res.enviado) ctx.aviso(D.avisoNoEnviado(res));
+    // El cambio queda aplicado en local al instante: se dibuja sin esperar al Sheet.
+    const envio = D.enviar(envioComida(f, it, !it.hecho));
+    const ruta = location.hash;
     vistaHoy(D.datos());
+    envio.then(res => {
+      if (!res.enviado) ctx.aviso(D.avisoNoEnviado(res));
+      // Si el Sheet rechazó el cambio, no se redibuja encima de otra pantalla.
+      if (res.rechazado && location.hash === ruta) vistaHoy(D.datos());
+    });
   });
 }
 

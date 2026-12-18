@@ -219,6 +219,13 @@ const svgCheck = '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></s
 const svgFlecha = '<svg class="com-flecha" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>';
 const svgPesa = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8v8M18 8v8M3 10v4M21 10v4M6 12h12"/></svg>';
 
+// Aviso si el envío no llegó al Sheet. Si el Sheet lo rechazó, se vuelve a pintar Hoy (sin el cambio) solo si sigues ahí.
+function noEnviado(res, ruta) {
+  if (res.enviado) return;
+  ctx.aviso(D.avisoNoEnviado ? D.avisoNoEnviado(res) : 'Sin conexión: se enviará cuando vuelva internet.');
+  if (res.rechazado && location.hash === ruta) vistaHoy(D.datos());
+}
+
 /* ---------- Hoy ---------- */
 function vistaHoy(d) {
   const f = hoy();
@@ -266,7 +273,7 @@ function vistaHoy(d) {
     // Se marca en local al instante (sin esperar al Sheet), así no tapa otra pantalla si cambias de pestaña.
     const envio = D.enviar(envioComida(f, it, !it.hecho));
     vistaHoy(D.datos());
-    envio.then(res => { if (!res.enviado) ctx.aviso('Sin conexión: se enviará cuando vuelva internet.'); });
+    envio.then(res => noEnviado(res, '#/comida'));
   });
 }
 
@@ -344,7 +351,7 @@ function vistaCambiar(d, nombre) {
     cambio = null;
     ctx.aviso('Guardado ✓');
     location.hash = '#/comida';
-    envio.then(res => { if (!res.enviado) ctx.aviso('Sin conexión: se enviará cuando vuelva internet.'); });
+    envio.then(res => noEnviado(res, '#/comida'));
   };
 }
 

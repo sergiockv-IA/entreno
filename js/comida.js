@@ -257,17 +257,11 @@ function vistaHoy(d) {
   html += ctx.piePagina();
   ctx.vista.innerHTML = html;
 
-  ctx.vista.querySelectorAll('.com-check').forEach(b => b.onclick = () => {
+  ctx.vista.querySelectorAll('.com-check').forEach(b => b.onclick = async () => {
     const it = dia.comidas[+b.dataset.i];
-    // El cambio queda aplicado en local al instante: se dibuja sin esperar al Sheet.
-    const envio = D.enviar(envioComida(f, it, !it.hecho));
-    const ruta = location.hash;
+    const res = await D.enviar(envioComida(f, it, !it.hecho));
+    if (!res.enviado) ctx.aviso('Sin conexión: se enviará cuando vuelva internet.');
     vistaHoy(D.datos());
-    envio.then(res => {
-      if (!res.enviado) ctx.aviso(D.avisoNoEnviado(res));
-      // Si el Sheet rechazó el cambio, no se redibuja encima de otra pantalla.
-      if (res.rechazado && location.hash === ruta) vistaHoy(D.datos());
-    });
   });
 }
 
@@ -341,7 +335,7 @@ function vistaCambiar(d, nombre) {
     cambio = null;
     ctx.aviso('Guardado ✓');
     location.hash = '#/comida';
-    envio.then(res => { if (!res.enviado) ctx.aviso(D.avisoNoEnviado(res)); });
+    envio.then(res => { if (!res.enviado) ctx.aviso('Sin conexión: se enviará cuando vuelva internet.'); });
   };
 }
 

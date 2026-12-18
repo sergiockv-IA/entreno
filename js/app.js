@@ -3,7 +3,7 @@ import * as D from './datos.js';
 import * as T from './temporizador.js';
 import { vistaComida } from './comida.js';
 
-const VERSION = '1.2.0';
+const VERSION = '1.2.4';
 const $vista = document.getElementById('vista');
 const claveEj = _interno.claveEjercicio;
 

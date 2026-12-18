@@ -257,11 +257,12 @@ function vistaHoy(d) {
   html += ctx.piePagina();
   ctx.vista.innerHTML = html;
 
-  ctx.vista.querySelectorAll('.com-check').forEach(b => b.onclick = async () => {
+  ctx.vista.querySelectorAll('.com-check').forEach(b => b.onclick = () => {
     const it = dia.comidas[+b.dataset.i];
-    const res = await D.enviar(envioComida(f, it, !it.hecho));
-    if (!res.enviado) ctx.aviso('Sin conexión: se enviará cuando vuelva internet.');
+    // Se marca en local al instante (sin esperar al Sheet), así no tapa otra pantalla si cambias de pestaña.
+    const envio = D.enviar(envioComida(f, it, !it.hecho));
     vistaHoy(D.datos());
+    envio.then(res => { if (!res.enviado) ctx.aviso('Sin conexión: se enviará cuando vuelva internet.'); });
   });
 }
 

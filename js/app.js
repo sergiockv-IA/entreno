@@ -3,7 +3,7 @@ import * as D from './datos.js';
 import * as T from './temporizador.js';
 import { vistaComida } from './comida.js';
 
-const VERSION = '1.2.2';
+const VERSION = '1.2.3';
 const $vista = document.getElementById('vista');
 const claveEj = _interno.claveEjercicio;
 
@@ -20,12 +20,25 @@ const MESES_L = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio',
 const fmtFecha = s => { const d = aFecha(s); return `${DIAS[d.getDay()]} ${d.getDate()} ${MESES[d.getMonth()]}`; };
 const lunes = d => { const x = new Date(d); x.setHours(0, 0, 0, 0); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x; };
 
+// Datos con valores por defecto: filas de sesión sin fecha válida (separadores, filas a medio escribir) se ignoran
+// y las listas que falten quedan vacías, para que ninguna vista falle por un Sheet incompleto.
+const FECHA_OK = /^\d{4}-\d{2}-\d{2}$/;
+function datos() {
+  const d = D.datos();
+  if (!d) return d;
+  d.sesiones = (Array.isArray(d.sesiones) ? d.sesiones : []).filter(s => s && FECHA_OK.test(String(s.Fecha || '')));
+  if (!Array.isArray(d.registro)) d.registro = [];
+  if (!Array.isArray(d.evaluacion)) d.evaluacion = [];
+  if (!Array.isArray(d.reglas)) d.reglas = [];
+  return d;
+}
+
 const tipo = s => s['Tipo de sesión'] || '';
 const estadoDe = s => (s.Estado || 'Pendiente').trim() || 'Pendiente';
 const claseEstado = e => ({ hecho: 'hecho', parcial: 'parcial', saltado: 'saltado' }[e.toLowerCase()] || 'pendiente');
 const dolorDe = s => { const k = Object.keys(s).find(k => k.startsWith('Dolor')); return k ? s[k] : ''; };
 const idSesion = s => encodeURIComponent(s.Fecha + '~' + tipo(s));
-const buscarSesion = id => { const [f, t] = decodeURIComponent(id).split('~'); return (D.datos()?.sesiones || []).find(s => s.Fecha === f && tipo(s) === t); };
+const buscarSesion = id => { const [f, t] = decodeURIComponent(id).split('~'); return (datos()?.sesiones || []).find(s => s.Fecha === f && tipo(s) === t); };
 const minutosDe = txt => {
   const t = String(txt || '').toLowerCase();
   let m = t.match(/(\d+(?:[.,]\d+)?)\s*h/); if (m) return Math.round(parseFloat(m[1].replace(',', '.')) * 60);
@@ -57,7 +70,7 @@ function inicialesEj(nombre) {
 /* ================= Historial ================= */
 
 function historialDe(clave) {
-  return (D.datos()?.registro || []).filter(r => claveEj(r.ejercicio) === clave);
+  return (datos()?.registro || []).filter(r => claveEj(r.ejercicio) === clave);
 }
 // Último valor registrado para la misma serie y lado
 function ultimoValor(clave, serie, lado, antesDe) {
@@ -124,7 +137,7 @@ function recordsDe(filas, previas) {
 
 // Mejores marcas históricas por ejercicio
 function mejoresMarcas() {
-  const reg = (D.datos()?.registro || []).filter(cuentaParaRecord);
+  const reg = (datos()?.registro || []).filter(cuentaParaRecord);
   const por = {};
   for (const r of reg) {
     const k = claveEj(r.ejercicio);
@@ -206,7 +219,7 @@ window.addEventListener('hashchange', () => { render.mismaRuta = location.hash =
 
 /* ---------- Hoy ---------- */
 function vistaHoy() {
-  const d = D.datos();
+  const d = datos();
   if (!d) { $vista.innerHTML = cabecera('Hoy') + '<div class="vacio">Cargando tu plan…</div>'; return; }
   const hoy = hoyISO();
   const ses = [...d.sesiones].sort((a, b) => a.Fecha.localeCompare(b.Fecha));
@@ -277,7 +290,7 @@ function filaSesion(s) {
 }
 
 function piePagina() {
-  const d = D.datos();
+  const d = datos();
   const n = D.pendientes();
   const leido = d?.leido ? new Date(d.leido) : null;
   return `<div class="sync">${D.esDemo() ? 'Modo demostración · ' : ''}${n ? `${n} registro(s) por enviar · ` : ''}${leido ? `Actualizado ${leido.toLocaleString('es', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}` : ''}</div>`;
@@ -295,8 +308,8 @@ function vistaSesion(id) {
   if (r.intro.length) html += `<div class="tarjeta nota">${esc(r.intro.join('\n'))}</div>`;
   html += r.bloques.map(bloqueLectura).join('');
 
-  const hechas = (D.datos().registro || []).filter(x => x.fecha === s.Fecha && x.sesion === tipo(s));
-  const recs = recordsDe(hechas, (D.datos().registro || []).filter(x => x.fecha < s.Fecha));
+  const hechas = (datos().registro || []).filter(x => x.fecha === s.Fecha && x.sesion === tipo(s));
+  const recs = recordsDe(hechas, (datos().registro || []).filter(x => x.fecha < s.Fecha));
   if (recs.length) {
     html += `<div class="tarjeta trofeo"><h3>🏆 ${recs.length === 1 ? 'Nuevo récord' : recs.length + ' récords nuevos'}</h3>
       ${recs.map(x => `<div class="record"><span>${esc(x.ejercicio)}</span><b style="color:var(--lima);white-space:nowrap">${esc(x.texto)}</b></div>`).join('')}</div>`;
@@ -607,7 +620,7 @@ function vistaCerrar(idConQuery) {
         }
       });
     }
-    const previas = (D.datos()?.registro || []).filter(x => x.fecha < s.Fecha);
+    const previas = (datos()?.registro || []).filter(x => x.fecha < s.Fecha);
     const recs = recordsDe(series.map(x => ({ ...x, fecha: s.Fecha })), previas);
     // enviar() deja el registro en la cola antes de esperar a la red: se puede borrar la sesión
     // en curso y salir de inmediato, así no queda a medias si iOS suspende la app.
@@ -619,7 +632,7 @@ function vistaCerrar(idConQuery) {
     const ruta = '#/sesion/' + id;
     envio.then(res => {
       if (res.enviado) return;
-      aviso(trofeo + D.avisoNoEnviado(res), 4000);
+      aviso(trofeo + D.avisoNoEnviado(res), res.error ? 6000 : 4000);
       if (res.rechazado && location.hash === ruta) render();
     });
   };
@@ -627,11 +640,14 @@ function vistaCerrar(idConQuery) {
 
 /* ---------- Calendario ---------- */
 function vistaCalendario(mesTxt) {
-  const d = D.datos();
+  const d = datos();
   if (!d) { $vista.innerHTML = cabecera('Calendario') + '<div class="vacio">Cargando…</div>'; return; }
-  const base = mesTxt ? aFecha(mesTxt + '-01') : D.ahora();
+  // Acepta "AAAA-MM"; un mes fuera de rango (00, 13…) se normaliza y uno ilegible cae al mes actual
+  const mt = /^(\d{4})-(\d{1,2})$/.exec(mesTxt || '');
+  const base = mt ? new Date(+mt[1], +mt[2] - 1, 1) : D.ahora();
   const y = base.getFullYear(), m = base.getMonth();
   const prev = new Date(y, m - 1, 1), sig = new Date(y, m + 1, 1);
+  const mesRuta = x => `#/calendario/${x.getFullYear()}-${pad(x.getMonth() + 1)}`;
   const deMes = d.sesiones.filter(s => s.Fecha.startsWith(`${y}-${pad(m + 1)}`)).sort((a, b) => a.Fecha.localeCompare(b.Fecha));
   const porDia = {};
   deMes.forEach(s => (porDia[+s.Fecha.slice(8)] = porDia[+s.Fecha.slice(8)] || []).push(s));
@@ -639,9 +655,9 @@ function vistaCalendario(mesTxt) {
   const hechas = deMes.filter(s => ['hecho', 'parcial'].includes(claseEstado(estadoDe(s)))).length;
   let html = cabecera('Calendario', `${hechas} de ${deMes.length} sesiones hechas`);
   html += `<div class="tarjeta"><div class="mes-nav">
-    <a class="volver" href="#/calendario/${y}-${pad(m)}" style="${prev ? '' : ''}" onclick="location.hash='#/calendario/${prev.getFullYear()}-${pad(prev.getMonth() + 1)}';return false">${icono.atras}</a>
+    <a class="volver" href="${mesRuta(prev)}" aria-label="Mes anterior">${icono.atras}</a>
     <b>${MESES_L[m]} ${y}</b>
-    <a class="volver" href="#" onclick="location.hash='#/calendario/${sig.getFullYear()}-${pad(sig.getMonth() + 1)}';return false" style="transform:scaleX(-1)">${icono.atras}</a></div>
+    <a class="volver" href="${mesRuta(sig)}" aria-label="Mes siguiente" style="transform:scaleX(-1)">${icono.atras}</a></div>
     <div class="cal">${['L', 'M', 'M', 'J', 'V', 'S', 'D'].map(x => `<div class="dsem">${x}</div>`).join('')}`;
   const primero = (new Date(y, m, 1).getDay() + 6) % 7;
   const diasMes = new Date(y, m + 1, 0).getDate();
@@ -653,7 +669,9 @@ function vistaCalendario(mesTxt) {
     const cls = ['dia', lista.length ? 'con-sesion' : '', f === hoy ? 'hoy' : ''].join(' ');
     const puntos = lista.map(s => `<span class="punto ${claseEstado(estadoDe(s))}"></span>`).join('');
     html += lista.length
-      ? `<a class="${cls}" href="#/sesion/${idSesion(lista[0])}">${dia}<span style="display:flex;gap:3px">${puntos}</span></a>`
+      ? lista.length === 1
+        ? `<a class="${cls}" href="#/sesion/${idSesion(lista[0])}">${dia}<span style="display:flex;gap:3px">${puntos}</span></a>`
+        : `<a class="${cls}" href="#" data-ir-dia="${f}" aria-label="${lista.length} sesiones">${dia}<span style="display:flex;gap:3px">${puntos}</span></a>`
       : `<div class="${cls}">${dia}</div>`;
   }
   html += `</div></div>`;
@@ -662,14 +680,22 @@ function vistaCalendario(mesTxt) {
     <span class="chip"><span class="punto parcial" style="display:inline-block;margin-right:5px"></span>Parcial</span>
     <span class="chip"><span class="punto saltado" style="display:inline-block;margin-right:5px"></span>Saltado</span>
     <span class="chip"><span class="punto pendiente" style="display:inline-block;margin-right:5px"></span>Pendiente</span></div>`;
-  html += deMes.length ? deMes.map(filaSesion).join('') : '<div class="vacio">Sin sesiones este mes.</div>';
+  html += deMes.length ? deMes.map(s => `<div data-fecha="${s.Fecha}">${filaSesion(s)}</div>`).join('') : '<div class="vacio">Sin sesiones este mes.</div>';
   $vista.innerHTML = html;
+  // Día con varias sesiones: lleva a sus filas en la lista de abajo y las resalta
+  $vista.querySelectorAll('[data-ir-dia]').forEach(a => a.onclick = e => {
+    e.preventDefault();
+    const filas = [...$vista.querySelectorAll(`[data-fecha="${a.dataset.irDia}"]`)];
+    if (!filas.length) return;
+    filas[0].scrollIntoView({ behavior: 'smooth', block: 'center' });
+    filas.forEach(f => { f.style.transition = 'opacity .3s'; f.style.opacity = '.4'; setTimeout(() => { f.style.opacity = ''; }, 350); });
+  });
 }
 
 /* ---------- Progreso ---------- */
 let progresoSel = null, progresoModo = 'peso';
 function vistaProgreso() {
-  const d = D.datos();
+  const d = datos();
   if (!d) { $vista.innerHTML = cabecera('Progreso') + '<div class="vacio">Cargando…</div>'; return; }
   const ahora = D.ahora(), hoy = hoyISO();
   const mesPref = hoy.slice(0, 7);
@@ -826,7 +852,7 @@ function graficaLinea(pts, unidad = '', yMaxFijo = null, limite = null) {
 
 /* ---------- Más: evaluación, reglas, ajustes ---------- */
 function vistaMas() {
-  const d = D.datos();
+  const d = datos();
   let html = cabecera('Más');
   const nRech = D.rechazados().length, nCola = D.pendientes();
   if (nRech || nCola) html += `<a class="tarjeta" href="#/ajustes" style="display:block;border-color:var(${nRech ? '--rojo' : '--ambar'})">
@@ -848,14 +874,24 @@ function vistaMas() {
 }
 
 function vistaEvaluacion() {
-  const d = D.datos();
+  const d = datos();
   if (!d) { location.hash = '#/mas'; return; }
-  const ev = d.evaluacion?.length ? d.evaluacion : [['Prueba', 'Unidad']];
+  const ev = d.evaluacion;
+  if (ev.length < 2 || !Array.isArray(ev[0])) {
+    $vista.innerHTML = cabecera('Evaluación', '', '#/mas') + '<div class="vacio">El Sheet no tiene la tabla de evaluación (pruebas y unidades). Pídele a Claude que la cargue.</div>';
+    return;
+  }
   const enc = ev[0];
   // Primera columna (desde la 3.ª) sin datos; si no hay, se crea "Mes N"
   let col = -1;
   for (let c = 2; c < enc.length; c++) if (ev.slice(1).every(f => !f[c])) { col = c; break; }
-  const nombreCol = col >= 0 ? enc[col] : `Mes ${enc.length - 2}`;
+  // Nombre nuevo: siguiente "Mes N" que no exista (antes repetía el último y sobrescribía el mes 2)
+  let nombreCol = col >= 0 ? enc[col] : '';
+  if (!nombreCol) {
+    let n = Math.max(0, ...enc.map(h => +((/^mes\s*(\d+)$/i.exec(String(h).trim()) || [])[1] || 0))) + 1;
+    while (enc.includes(`Mes ${n}`)) n++;
+    nombreCol = `Mes ${n}`;
+  }
   const colPrev = (col >= 0 ? col : enc.length) - 1;
   let html = cabecera('Evaluación', `Columna: ${esc(nombreCol)}`, '#/mas');
   html += `<div class="tarjeta">` + ev.slice(1).map((f, i) => `
@@ -871,7 +907,7 @@ function vistaEvaluacion() {
     if (!Object.keys(valores).length) { aviso('Escribe al menos un resultado.'); return; }
     ev2.target.disabled = true;
     const res = await D.enviar({ tipo: 'evaluacion', columna: nombreCol, valores });
-    aviso(res.enviado ? 'Evaluación guardada ✓' : D.avisoNoEnviado(res), res.rechazado ? 4500 : undefined);
+    aviso(res.enviado ? 'Evaluación guardada ✓' : D.avisoNoEnviado(res), res.rechazado || res.error ? 6000 : undefined);
     location.hash = '#/mas';
   };
 }
@@ -949,7 +985,7 @@ function vistaAjustes() {
     render();
   };
   const re = document.getElementById('reintentar');
-  if (re) re.onclick = async () => { try { await D.sincronizar(); aviso(D.rechazados().length ? 'Enviado. Hay registros rechazados por el Sheet.' : 'Enviado ✓'); } catch (e) { aviso('No se pudo enviar: ' + e.message); } render(); };
+  if (re) re.onclick = async () => { try { await D.sincronizar(); aviso(D.rechazados().length ? 'Enviado. Hay registros rechazados por el Sheet.' : 'Enviado ✓'); } catch (e) { aviso('No se pudo enviar. ' + (D.esErrorServidor(e) ? e.message + '.' : 'Sin conexión: ' + e.message), 6000); } render(); };
 }
 
 function filaEquipo(q) {
@@ -970,12 +1006,15 @@ async function cargarDatos(avisar = false) {
     if (!location.hash.startsWith('#/entrenar') && !location.hash.startsWith('#/cerrar') && !location.hash.startsWith('#/evaluacion')) render();
     return true;
   } catch (e) {
-    if (avisar || !D.datos()) aviso('No pude leer el Sheet: ' + e.message, 4000);
+    // Un error del Apps Script se avisa siempre; la falta de conexión solo si se pidió actualizar o no hay datos
+    if (D.esErrorServidor(e)) aviso('No pude leer el Sheet. ' + e.message + '.', 6000);
+    else if (e.rechazado) aviso('No pude leer el Sheet. El Apps Script respondió con un error: ' + e.message, 6000);
+    else if (avisar || !D.datos()) aviso('No pude leer el Sheet: sin conexión (' + e.message + ').', 4000);
     return false;
   }
 }
 
-window.addEventListener('online', () => D.sincronizar().catch(() => {}));
+window.addEventListener('online', () => D.sincronizar().catch(e => { if (D.esErrorServidor(e)) aviso('No se pudo enviar. ' + e.message + '.', 6000); }));
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible') return;
   // cargarDatos() ya intenta enviar la cola; durante el entrenamiento solo se envía, sin recargar la vista.

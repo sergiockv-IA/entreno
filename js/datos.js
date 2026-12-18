@@ -40,6 +40,16 @@ export function configDesdeEnlace() {
 
 export const datos = () => leer('datos', null);
 
+// El Apps Script respondió algo inutilizable (HTTP con error o una página que no es JSON).
+// Es un problema de configuración, no del registro: el envío se queda en la cola y no se aparta.
+export class ErrorServidor extends Error {
+  constructor(detalle) {
+    super('El Apps Script respondió con un error: ' + detalle);
+    this.name = 'ErrorServidor';
+  }
+}
+export const esErrorServidor = e => e instanceof ErrorServidor;
+
 async function llamar(cuerpo) {
   const { url, token } = config();
   // Con señal débil una petición puede quedar colgada: se corta a los 20 s.
@@ -55,8 +65,14 @@ async function llamar(cuerpo) {
       redirect: 'follow',
       signal: ctrl?.signal,
     });
-    if (!r.ok) throw new Error('HTTP ' + r.status);
-    j = await r.json();
+    if (!r.ok) throw new ErrorServidor(`HTTP ${r.status}${r.status === 404 ? ' (revisa la URL del Apps Script)' : ''}`);
+    const txt = await r.text();
+    try { j = JSON.parse(txt); }
+    catch {
+      // Suele pasar cuando el script falla antes de responder o la implementación no es pública (devuelve una página HTML)
+      throw new ErrorServidor('respuesta inesperada (no es JSON). Revisa que la implementación esté publicada con acceso "Cualquier persona"');
+    }
+    if (!j || typeof j !== 'object') throw new ErrorServidor('respuesta vacía');
   } catch (e) {
     if (e?.name === 'AbortError') throw new Error('El Sheet tardó demasiado en responder');
     throw e;
@@ -166,7 +182,8 @@ export async function enviar(envio) {
     catch (e) { console.warn('No se pudo aplicar en local', e); }
   }
   if (esDemo()) return { enviado: true };
-  try { await sincronizar(); } catch { return { enviado: false }; }
+  try { await sincronizar(); }
+  catch (e) { return esErrorServidor(e) ? { enviado: false, error: e.message } : { enviado: false }; }
   const r = rechazados().find(x => x.envio.id === envio.id);
   if (!r) return { enviado: true };
   // El cambio local no llegó al Sheet: se vuelve a leer para no mostrar algo que no se guardó.
@@ -177,7 +194,9 @@ export async function enviar(envio) {
 // Mensaje para el usuario cuando un envío no llegó al Sheet.
 export const avisoNoEnviado = res => res.rechazado
   ? 'El Sheet rechazó el registro: ' + res.rechazado + '. Revísalo en Más.'
-  : 'Sin conexión: se enviará cuando vuelva internet.';
+  : res.error
+    ? `⚠️ ${res.error}. Quedó guardado en el teléfono y se reintentará; revisa la conexión en Más.`
+    : 'Sin conexión: se enviará cuando vuelva internet.';
 
 let sincronizando = null;
 export function sincronizar() {

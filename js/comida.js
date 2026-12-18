@@ -88,7 +88,8 @@ export function diaComida(d, fecha) {
   const regMeriendas = lista.filter(c => c.tipo === 'Merienda').map(c => regDe(a, fecha, c.nombre)?.['Opción']).filter(Boolean);
 
   for (const c of lista) {
-    const r = regDe(a, fecha, c.nombre);
+    let r = regDe(a, fecha, c.nombre);
+    if (r && !esHecho(r.Hecho) && !r['Opción']) r = null; // des-seleccionada: vuelve a la sugerencia
     const base = { kcal: cfg(a, 'kcal_' + c.clave), prot: cfg(a, 'prot_' + c.clave) };
     const it = { ...c, base, hecho: esHecho(r?.Hecho), registrada: !!r, postEntreno: !!entreno && c.nombre === 'Merienda 2', extra: r?.Extra || '' };
     const kR = num(r?.Kcal), pR = num(r?.['Proteína (g)']);
@@ -186,6 +187,7 @@ let ctx = null;               // { cabecera, aviso, piePagina, vista }
 let abierto = null;           // Semana: día expandido
 let semSel = 0;               // Semana: 0 = esta semana, 1 = próxima
 let cambio = null;            // Cambiar comida: { clave, opcion, extra, texto }
+let recien = null;            // Hoy: { comida, texto } recién guardada, se resalta una vez
 
 // En modo demostración se puede fijar el día con ?demo&hoy=AAAA-MM-DD
 const hoy = () => {
@@ -255,18 +257,19 @@ function vistaHoy(d) {
   if (!dia.plato) html += `<div class="nota" style="margin:0 4px 8px">Sin plato definido para hoy en "Plan alimentación".</div>`;
 
   html += '<h2>Comidas de hoy</h2>' + dia.comidas.map((c, i) => `
-    <div class="com-fila${c.hecho ? ' hecha' : ''}">
+    <div class="com-fila${c.hecho ? ' hecha' : ''}${recien?.comida === c.nombre ? ' recien' : ''}">
       <button class="com-check" data-i="${i}" aria-pressed="${c.hecho}" aria-label="${c.hecho ? 'Desmarcar' : 'Marcar como hecha'}: ${esc(c.nombre)}">${svgCheck}</button>
       <a class="com-info" href="#/comida/cambiar/${encodeURIComponent(c.nombre)}" aria-label="Cambiar ${esc(c.nombre)}">
         <div class="com-txt">
           <div class="com-nombre"><b>${esc(c.nombre)}</b><span>${esc(c.hora)}</span>${c.postEntreno ? '<span class="com-pill chica">post-entreno</span>' : ''}</div>
-          <div class="com-desc">${esc(c.desc)}</div>
+          <div class="com-desc">${esc(c.desc)}</div>${recien?.comida === c.nombre ? `<div class="com-guardado" role="status">${esc(recien.texto)} ✓</div>` : ''}
         </div>
         <div class="com-kcal"><b>${miles(c.kcal)}</b><small>${Math.round(c.prot)} g</small></div>${svgFlecha}
       </a>
     </div>`).join('');
   html += ctx.piePagina();
   ctx.vista.innerHTML = html;
+  recien = null;
 
   ctx.vista.querySelectorAll('.com-check').forEach(b => b.onclick = () => {
     const it = dia.comidas[+b.dataset.i];
@@ -326,6 +329,8 @@ function vistaCambiar(d, nombre) {
     etiqueta = cambio.texto.trim() || it.plato;
   }
   const textoUsar = t => t ? `Usar «${t.length > 26 ? t.slice(0, 25) + '…' : t}» · ${miles(kcal)} kcal · ≈ ${Math.round(prot)} g` : (it.tipo ? 'Elige una opción' : 'Escribe qué comiste');
+  if (it.registrada && it.opcion) html += `<button class="boton chico com-quitar" id="quitar">Quitar selección: no la he comido</button>
+    <div class="meta" style="margin:6px 4px 0;font-size:13px">Vuelve a la sugerencia y no cuenta en las calorías de hoy.</div>`;
   html += `<div class="barra-accion"><button class="boton lima" id="usar" ${etiqueta ? '' : 'disabled'}>${esc(textoUsar(etiqueta))}</button></div>`;
   ctx.vista.innerHTML = html;
   ctx.vista.classList.add('con-barra');
@@ -343,12 +348,23 @@ function vistaCambiar(d, nombre) {
   const plan = ctx.vista.querySelector('#usar-plan');
   if (plan) plan.onclick = () => { cambio.texto = it.plato; otra(); };
 
+  const quitar = ctx.vista.querySelector('#quitar');
+  if (quitar) quitar.onclick = () => {
+    const envio = D.enviar(envioComida(f, { ...it, opcion: '', extra: '', kcal: 0, prot: 0 }, false));
+    cambio = null;
+    recien = { comida: nombre, texto: 'Selección quitada' };
+    ctx.aviso('Selección quitada ✓');
+    location.hash = '#/comida';
+    envio.then(res => noEnviado(res, '#/comida'));
+  };
+
   ctx.vista.querySelector('#usar').onclick = async () => {
     const nuevo = { ...it, kcal, prot, extra: it.postEntreno ? cambio.extra : '' };
     nuevo.opcion = it.tipo ? cambio.opcion : (cambio.texto.trim() || it.plato);
     // Se guarda en local al instante; el Sheet se sincroniza en segundo plano.
     const envio = D.enviar(envioComida(f, nuevo, true));
     cambio = null;
+    recien = { comida: nombre, texto: 'Guardado' };
     ctx.aviso('Guardado ✓');
     location.hash = '#/comida';
     envio.then(res => noEnviado(res, '#/comida'));

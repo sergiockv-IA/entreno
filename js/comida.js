@@ -1,4 +1,4 @@
-// Sección Alimentación: lógica del día (funciones puras, probadas en dev/probar-comida.mjs) y pantallas.
+// Sección Alimentación: lógica del día (funciones puras) y pantallas.
 // Todos los números (kcal, proteína, extras, peso base y meta) salen de la hoja "Config alimentación".
 
 import * as D from './datos.js';
@@ -189,11 +189,8 @@ let semSel = 0;               // Semana: 0 = esta semana, 1 = próxima
 let cambio = null;            // Cambiar comida: { clave, opcion, extra, texto }
 let recien = null;            // Hoy: { comida, texto } recién guardada, se resalta una vez
 
-// En modo demostración se puede fijar el día con ?demo&hoy=AAAA-MM-DD
-const hoy = () => {
-  const q = new URLSearchParams(location.search).get('hoy');
-  return D.esDemo() && /^\d{4}-\d{2}-\d{2}$/.test(q || '') ? q : iso(new Date());
-};
+// En modo demostración se puede fijar el día con ?demo&hoy=AAAA-MM-DD (ver D.ahora)
+const hoy = () => iso(D.ahora());
 
 export function vistaComida(vista, args, c) {
   ctx = { ...c, vista };
@@ -224,7 +221,7 @@ const svgPesa = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8v8M18 
 // Aviso si el envío no llegó al Sheet. Si el Sheet lo rechazó, se vuelve a pintar Hoy (sin el cambio) solo si sigues ahí.
 function noEnviado(res, ruta) {
   if (res.enviado) return;
-  ctx.aviso(D.avisoNoEnviado ? D.avisoNoEnviado(res) : 'Sin conexión: se enviará cuando vuelva internet.');
+  ctx.aviso(D.avisoNoEnviado(res), res.error || res.rechazado ? 6000 : 2600);
   if (res.rechazado && location.hash === ruta) vistaHoy(D.datos());
 }
 

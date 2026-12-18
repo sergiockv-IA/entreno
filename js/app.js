@@ -12,7 +12,7 @@ const claveEj = _interno.claveEjercicio;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const pad = n => String(n).padStart(2, '0');
 const iso = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-const hoyISO = () => iso(new Date());
+const hoyISO = () => iso(D.ahora());
 const aFecha = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
 const DIAS = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'];
 const MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
@@ -20,12 +20,25 @@ const MESES_L = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio',
 const fmtFecha = s => { const d = aFecha(s); return `${DIAS[d.getDay()]} ${d.getDate()} ${MESES[d.getMonth()]}`; };
 const lunes = d => { const x = new Date(d); x.setHours(0, 0, 0, 0); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x; };
 
+// Datos con valores por defecto: filas de sesión sin fecha válida (separadores, filas a medio escribir) se ignoran
+// y las listas que falten quedan vacías, para que ninguna vista falle por un Sheet incompleto.
+const FECHA_OK = /^\d{4}-\d{2}-\d{2}$/;
+function datos() {
+  const d = D.datos();
+  if (!d) return d;
+  d.sesiones = (Array.isArray(d.sesiones) ? d.sesiones : []).filter(s => s && FECHA_OK.test(String(s.Fecha || '')));
+  if (!Array.isArray(d.registro)) d.registro = [];
+  if (!Array.isArray(d.evaluacion)) d.evaluacion = [];
+  if (!Array.isArray(d.reglas)) d.reglas = [];
+  return d;
+}
+
 const tipo = s => s['Tipo de sesión'] || '';
 const estadoDe = s => (s.Estado || 'Pendiente').trim() || 'Pendiente';
 const claseEstado = e => ({ hecho: 'hecho', parcial: 'parcial', saltado: 'saltado' }[e.toLowerCase()] || 'pendiente');
 const dolorDe = s => { const k = Object.keys(s).find(k => k.startsWith('Dolor')); return k ? s[k] : ''; };
 const idSesion = s => encodeURIComponent(s.Fecha + '~' + tipo(s));
-const buscarSesion = id => { const [f, t] = decodeURIComponent(id).split('~'); return (D.datos()?.sesiones || []).find(s => s.Fecha === f && tipo(s) === t); };
+const buscarSesion = id => { const [f, t] = decodeURIComponent(id).split('~'); return (datos()?.sesiones || []).find(s => s.Fecha === f && tipo(s) === t); };
 const minutosDe = txt => {
   const t = String(txt || '').toLowerCase();
   let m = t.match(/(\d+(?:[.,]\d+)?)\s*h/); if (m) return Math.round(parseFloat(m[1].replace(',', '.')) * 60);
@@ -57,7 +70,7 @@ function inicialesEj(nombre) {
 /* ================= Historial ================= */
 
 function historialDe(clave) {
-  return (D.datos()?.registro || []).filter(r => claveEj(r.ejercicio) === clave);
+  return (datos()?.registro || []).filter(r => claveEj(r.ejercicio) === clave);
 }
 // Último valor registrado para la misma serie y lado
 function ultimoValor(clave, serie, lado, antesDe) {
@@ -124,7 +137,7 @@ function recordsDe(filas, previas) {
 
 // Mejores marcas históricas por ejercicio
 function mejoresMarcas() {
-  const reg = (D.datos()?.registro || []).filter(cuentaParaRecord);
+  const reg = (datos()?.registro || []).filter(cuentaParaRecord);
   const por = {};
   for (const r of reg) {
     const k = claveEj(r.ejercicio);
@@ -151,7 +164,7 @@ function semana(ses, ini) {
 function racha(ses) {
   if (!ses.length) return { semanas: 0 };
   const primera = aFecha([...ses].sort((a, b) => a.Fecha.localeCompare(b.Fecha))[0].Fecha);
-  let ini = lunes(new Date()); ini.setDate(ini.getDate() - 7);
+  let ini = lunes(D.ahora()); ini.setDate(ini.getDate() - 7);
   let n = 0;
   while (ini >= lunes(primera)) {
     const w = semana(ses, ini);
@@ -187,20 +200,32 @@ function render() {
   document.querySelectorAll('.tabs a').forEach(a => a.classList.toggle('activa', a.dataset.tab === tab));
   $vista.classList.remove('con-barra');
   fn(...args);
+  marcarSync();
   if (!render.mismaRuta) window.scrollTo(0, 0);
 }
+
+// Indicador en la pestaña «Más»: ámbar con registros por enviar, rojo si el Sheet rechazó alguno.
+function marcarSync() {
+  const mas = document.querySelector('.tabs a[data-tab="mas"]');
+  if (!mas) return;
+  const n = D.pendientes(), r = D.rechazados().length;
+  mas.classList.toggle('con-cola', !!n && !r);
+  mas.classList.toggle('con-error', !!r);
+  mas.setAttribute('aria-label', 'Más' + (r ? ` · ${r} rechazado(s)` : n ? ` · ${n} por enviar` : ''));
+}
+window.addEventListener('entreno-cola', marcarSync);
 let rutaAnterior = '';
 window.addEventListener('hashchange', () => { render.mismaRuta = location.hash === rutaAnterior; rutaAnterior = location.hash; render(); });
 
 /* ---------- Hoy ---------- */
 function vistaHoy() {
-  const d = D.datos();
+  const d = datos();
   if (!d) { $vista.innerHTML = cabecera('Hoy') + '<div class="vacio">Cargando tu plan…</div>'; return; }
   const hoy = hoyISO();
   const ses = [...d.sesiones].sort((a, b) => a.Fecha.localeCompare(b.Fecha));
   const activa = D.leer('activa');
   const proxima = ses.find(s => s.Fecha >= hoy && claseEstado(estadoDe(s)) === 'pendiente');
-  const ahora = new Date();
+  const ahora = D.ahora();
   const saludo = ahora.getHours() < 12 ? 'Buenos días' : ahora.getHours() < 19 ? 'Buenas tardes' : 'Buenas noches';
 
   let html = cabecera(saludo, `${DIAS[ahora.getDay()]} ${ahora.getDate()} de ${MESES_L[ahora.getMonth()]}`);
@@ -232,7 +257,7 @@ function vistaHoy() {
   }
 
   // Racha y semana actual (idea 7)
-  const l = lunes(new Date());
+  const l = lunes(D.ahora());
   const w = semana(ses, l);
   if (w.de.length) {
     const rc = racha(ses);
@@ -265,7 +290,7 @@ function filaSesion(s) {
 }
 
 function piePagina() {
-  const d = D.datos();
+  const d = datos();
   const n = D.pendientes();
   const leido = d?.leido ? new Date(d.leido) : null;
   return `<div class="sync">${D.esDemo() ? 'Modo demostración · ' : ''}${n ? `${n} registro(s) por enviar · ` : ''}${leido ? `Actualizado ${leido.toLocaleString('es', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}` : ''}</div>`;
@@ -283,8 +308,8 @@ function vistaSesion(id) {
   if (r.intro.length) html += `<div class="tarjeta nota">${esc(r.intro.join('\n'))}</div>`;
   html += r.bloques.map(bloqueLectura).join('');
 
-  const hechas = (D.datos().registro || []).filter(x => x.fecha === s.Fecha && x.sesion === tipo(s));
-  const recs = recordsDe(hechas, (D.datos().registro || []).filter(x => x.fecha < s.Fecha));
+  const hechas = (datos().registro || []).filter(x => x.fecha === s.Fecha && x.sesion === tipo(s));
+  const recs = recordsDe(hechas, (datos().registro || []).filter(x => x.fecha < s.Fecha));
   if (recs.length) {
     html += `<div class="tarjeta trofeo"><h3>🏆 ${recs.length === 1 ? 'Nuevo récord' : recs.length + ' récords nuevos'}</h3>
       ${recs.map(x => `<div class="record"><span>${esc(x.ejercicio)}</span><b style="color:var(--lima);white-space:nowrap">${esc(x.texto)}</b></div>`).join('')}</div>`;
@@ -595,23 +620,34 @@ function vistaCerrar(idConQuery) {
         }
       });
     }
-    const previas = (D.datos()?.registro || []).filter(x => x.fecha < s.Fecha);
+    const previas = (datos()?.registro || []).filter(x => x.fecha < s.Fecha);
     const recs = recordsDe(series.map(x => ({ ...x, fecha: s.Fecha })), previas);
-    const res = await D.enviar({ tipo: 'sesion', fecha: s.Fecha, sesion: tipo(s), estado, dolor: estado === 'Saltado' ? '' : dolor, series });
+    // enviar() deja el registro en la cola antes de esperar a la red: se puede borrar la sesión
+    // en curso y salir de inmediato, así no queda a medias si iOS suspende la app.
+    const envio = D.enviar({ tipo: 'sesion', fecha: s.Fecha, sesion: tipo(s), estado, dolor: estado === 'Saltado' ? '' : dolor, series });
     if (propia) D.guardar('activa', null);
-    const base = res.enviado ? 'Guardado en el Sheet ✓' : 'Sin conexión: se enviará cuando vuelva internet.';
-    aviso(recs.length ? `🏆 ${recs.length === 1 ? 'Nuevo récord' : recs.length + ' récords nuevos'} · ${base}` : base, recs.length ? 4000 : 2600);
+    const trofeo = recs.length ? `🏆 ${recs.length === 1 ? 'Nuevo récord' : recs.length + ' récords nuevos'} · ` : '';
+    aviso(trofeo + 'Guardado ✓', recs.length ? 4000 : 2600);
     location.hash = '#/sesion/' + id;
+    const ruta = '#/sesion/' + id;
+    envio.then(res => {
+      if (res.enviado) return;
+      aviso(trofeo + D.avisoNoEnviado(res), res.error ? 6000 : 4000);
+      if (res.rechazado && location.hash === ruta) render();
+    });
   };
 }
 
 /* ---------- Calendario ---------- */
 function vistaCalendario(mesTxt) {
-  const d = D.datos();
+  const d = datos();
   if (!d) { $vista.innerHTML = cabecera('Calendario') + '<div class="vacio">Cargando…</div>'; return; }
-  const base = mesTxt ? aFecha(mesTxt + '-01') : new Date();
+  // Acepta "AAAA-MM"; un mes fuera de rango (00, 13…) se normaliza y uno ilegible cae al mes actual
+  const mt = /^(\d{4})-(\d{1,2})$/.exec(mesTxt || '');
+  const base = mt ? new Date(+mt[1], +mt[2] - 1, 1) : D.ahora();
   const y = base.getFullYear(), m = base.getMonth();
   const prev = new Date(y, m - 1, 1), sig = new Date(y, m + 1, 1);
+  const mesRuta = x => `#/calendario/${x.getFullYear()}-${pad(x.getMonth() + 1)}`;
   const deMes = d.sesiones.filter(s => s.Fecha.startsWith(`${y}-${pad(m + 1)}`)).sort((a, b) => a.Fecha.localeCompare(b.Fecha));
   const porDia = {};
   deMes.forEach(s => (porDia[+s.Fecha.slice(8)] = porDia[+s.Fecha.slice(8)] || []).push(s));
@@ -619,9 +655,9 @@ function vistaCalendario(mesTxt) {
   const hechas = deMes.filter(s => ['hecho', 'parcial'].includes(claseEstado(estadoDe(s)))).length;
   let html = cabecera('Calendario', `${hechas} de ${deMes.length} sesiones hechas`);
   html += `<div class="tarjeta"><div class="mes-nav">
-    <a class="volver" href="#/calendario/${y}-${pad(m)}" style="${prev ? '' : ''}" onclick="location.hash='#/calendario/${prev.getFullYear()}-${pad(prev.getMonth() + 1)}';return false">${icono.atras}</a>
+    <a class="volver" href="${mesRuta(prev)}" aria-label="Mes anterior">${icono.atras}</a>
     <b>${MESES_L[m]} ${y}</b>
-    <a class="volver" href="#" onclick="location.hash='#/calendario/${sig.getFullYear()}-${pad(sig.getMonth() + 1)}';return false" style="transform:scaleX(-1)">${icono.atras}</a></div>
+    <a class="volver" href="${mesRuta(sig)}" aria-label="Mes siguiente" style="transform:scaleX(-1)">${icono.atras}</a></div>
     <div class="cal">${['L', 'M', 'M', 'J', 'V', 'S', 'D'].map(x => `<div class="dsem">${x}</div>`).join('')}`;
   const primero = (new Date(y, m, 1).getDay() + 6) % 7;
   const diasMes = new Date(y, m + 1, 0).getDate();
@@ -633,7 +669,9 @@ function vistaCalendario(mesTxt) {
     const cls = ['dia', lista.length ? 'con-sesion' : '', f === hoy ? 'hoy' : ''].join(' ');
     const puntos = lista.map(s => `<span class="punto ${claseEstado(estadoDe(s))}"></span>`).join('');
     html += lista.length
-      ? `<a class="${cls}" href="#/sesion/${idSesion(lista[0])}">${dia}<span style="display:flex;gap:3px">${puntos}</span></a>`
+      ? lista.length === 1
+        ? `<a class="${cls}" href="#/sesion/${idSesion(lista[0])}">${dia}<span style="display:flex;gap:3px">${puntos}</span></a>`
+        : `<a class="${cls}" href="#" data-ir-dia="${f}" aria-label="${lista.length} sesiones">${dia}<span style="display:flex;gap:3px">${puntos}</span></a>`
       : `<div class="${cls}">${dia}</div>`;
   }
   html += `</div></div>`;
@@ -642,16 +680,24 @@ function vistaCalendario(mesTxt) {
     <span class="chip"><span class="punto parcial" style="display:inline-block;margin-right:5px"></span>Parcial</span>
     <span class="chip"><span class="punto saltado" style="display:inline-block;margin-right:5px"></span>Saltado</span>
     <span class="chip"><span class="punto pendiente" style="display:inline-block;margin-right:5px"></span>Pendiente</span></div>`;
-  html += deMes.length ? deMes.map(filaSesion).join('') : '<div class="vacio">Sin sesiones este mes.</div>';
+  html += deMes.length ? deMes.map(s => `<div data-fecha="${s.Fecha}">${filaSesion(s)}</div>`).join('') : '<div class="vacio">Sin sesiones este mes.</div>';
   $vista.innerHTML = html;
+  // Día con varias sesiones: lleva a sus filas en la lista de abajo y las resalta
+  $vista.querySelectorAll('[data-ir-dia]').forEach(a => a.onclick = e => {
+    e.preventDefault();
+    const filas = [...$vista.querySelectorAll(`[data-fecha="${a.dataset.irDia}"]`)];
+    if (!filas.length) return;
+    filas[0].scrollIntoView({ behavior: 'smooth', block: 'center' });
+    filas.forEach(f => { f.style.transition = 'opacity .3s'; f.style.opacity = '.4'; setTimeout(() => { f.style.opacity = ''; }, 350); });
+  });
 }
 
 /* ---------- Progreso ---------- */
 let progresoSel = null, progresoModo = 'peso';
 function vistaProgreso() {
-  const d = D.datos();
+  const d = datos();
   if (!d) { $vista.innerHTML = cabecera('Progreso') + '<div class="vacio">Cargando…</div>'; return; }
-  const ahora = new Date(), hoy = hoyISO();
+  const ahora = D.ahora(), hoy = hoyISO();
   const mesPref = hoy.slice(0, 7);
   const delMes = d.sesiones.filter(s => s.Fecha.startsWith(mesPref));
   const hechasMes = delMes.filter(s => ['hecho', 'parcial'].includes(claseEstado(estadoDe(s)))).length;
@@ -720,7 +766,7 @@ function vistaProgreso() {
   // Récords personales
   const marcas = mejoresMarcas();
   if (marcas.length) {
-    const hace7 = iso(new Date(Date.now() - 7 * 864e5));
+    const hace7 = iso(new Date(D.ahora().getTime() - 7 * 864e5));
     html += `<h2>Récords personales</h2><div class="tarjeta">${marcas.slice(0, 12).map(m => {
       // "Nuevo" solo si la marca superó registros anteriores (no la primera vez que haces el ejercicio)
       const f = m.peso ? m.fPeso : m.fReps;
@@ -806,8 +852,12 @@ function graficaLinea(pts, unidad = '', yMaxFijo = null, limite = null) {
 
 /* ---------- Más: evaluación, reglas, ajustes ---------- */
 function vistaMas() {
-  const d = D.datos();
+  const d = datos();
   let html = cabecera('Más');
+  const nRech = D.rechazados().length, nCola = D.pendientes();
+  if (nRech || nCola) html += `<a class="tarjeta" href="#/ajustes" style="display:block;border-color:var(${nRech ? '--rojo' : '--ambar'})">
+    <b>${nRech ? `${nRech} registro(s) rechazados por el Sheet` : `${nCola} registro(s) por enviar`}</b>
+    <div class="meta">${nRech ? 'No se guardaron. Toca para ver el motivo, reintentar o descartar.' : 'Se envían solos cuando haya conexión. Toca para enviar ahora.'}</div></a>`;
   if (d) {
     const ev = d.evaluacion || [];
     html += `<h2>Evaluación mensual</h2><div class="tarjeta"><div class="tabla-wrap"><table>
@@ -824,14 +874,24 @@ function vistaMas() {
 }
 
 function vistaEvaluacion() {
-  const d = D.datos();
+  const d = datos();
   if (!d) { location.hash = '#/mas'; return; }
   const ev = d.evaluacion;
+  if (ev.length < 2 || !Array.isArray(ev[0])) {
+    $vista.innerHTML = cabecera('Evaluación', '', '#/mas') + '<div class="vacio">El Sheet no tiene la tabla de evaluación (pruebas y unidades). Pídele a Claude que la cargue.</div>';
+    return;
+  }
   const enc = ev[0];
   // Primera columna (desde la 3.ª) sin datos; si no hay, se crea "Mes N"
   let col = -1;
   for (let c = 2; c < enc.length; c++) if (ev.slice(1).every(f => !f[c])) { col = c; break; }
-  const nombreCol = col >= 0 ? enc[col] : `Mes ${enc.length - 2}`;
+  // Nombre nuevo: siguiente "Mes N" que no exista (antes repetía el último y sobrescribía el mes 2)
+  let nombreCol = col >= 0 ? enc[col] : '';
+  if (!nombreCol) {
+    let n = Math.max(0, ...enc.map(h => +((/^mes\s*(\d+)$/i.exec(String(h).trim()) || [])[1] || 0))) + 1;
+    while (enc.includes(`Mes ${n}`)) n++;
+    nombreCol = `Mes ${n}`;
+  }
   const colPrev = (col >= 0 ? col : enc.length) - 1;
   let html = cabecera('Evaluación', `Columna: ${esc(nombreCol)}`, '#/mas');
   html += `<div class="tarjeta">` + ev.slice(1).map((f, i) => `
@@ -847,7 +907,7 @@ function vistaEvaluacion() {
     if (!Object.keys(valores).length) { aviso('Escribe al menos un resultado.'); return; }
     ev2.target.disabled = true;
     const res = await D.enviar({ tipo: 'evaluacion', columna: nombreCol, valores });
-    aviso(res.enviado ? 'Evaluación guardada ✓' : 'Sin conexión: se enviará cuando vuelva internet.');
+    aviso(res.enviado ? 'Evaluación guardada ✓' : D.avisoNoEnviado(res), res.rechazado || res.error ? 6000 : undefined);
     location.hash = '#/mas';
   };
 }
@@ -874,6 +934,11 @@ function vistaAjustes() {
   </div>
   `;
   if (D.pendientes()) html += `<div class="tarjeta" style="margin-top:12px"><b>${D.pendientes()} registro(s) por enviar</b><button class="boton ancho" id="reintentar" style="margin-top:10px">Enviar ahora</button></div>`;
+  const rech = D.rechazados();
+  if (rech.length) html += `<div class="tarjeta" style="margin-top:12px"><b>${rech.length} registro(s) rechazados por el Sheet</b>
+    <div class="meta">No se guardaron y ya no bloquean los demás envíos.</div>
+    ${rech.map(r => `<div class="meta">· ${esc(r.envio.fecha || '')} ${esc(r.envio.sesion || r.envio.comida || r.envio.columna || r.envio.tipo)}: ${esc(r.error)}</div>`).join('')}
+    <div style="display:flex;gap:8px;margin-top:10px"><button class="boton" id="reintentar-rech" style="flex:1">Reintentar</button><button class="boton" id="descartar-rech" style="flex:1">Descartar</button></div></div>`;
   if (D.configurada()) {
     html += `<h2>Mi equipo</h2><div class="tarjeta"><div class="meta">Aparece como botones en los ejercicios con peso: un toque llena los kg de las series que faltan.</div>
       <div id="lista-equipo">${equipo().map((q, i) => filaEquipo(q, i)).join('')}</div>
@@ -911,8 +976,16 @@ function vistaAjustes() {
     const ok = await cargarDatos(true);
     if (ok) location.hash = '#/hoy';
   };
+  const dr = document.getElementById('descartar-rech');
+  if (dr) dr.onclick = () => { if (confirm('¿Descartar los registros rechazados? No se guardarán en el Sheet.')) { D.descartarRechazados(); render(); } };
+  const rr = document.getElementById('reintentar-rech');
+  if (rr) rr.onclick = async () => {
+    try { await D.reintentarRechazados(); aviso(D.rechazados().length ? 'El Sheet los volvió a rechazar.' : 'Enviado ✓'); }
+    catch (e) { aviso('No se pudo enviar: ' + e.message); }
+    render();
+  };
   const re = document.getElementById('reintentar');
-  if (re) re.onclick = async () => { try { await D.sincronizar(); aviso('Enviado ✓'); } catch (e) { aviso('No se pudo enviar: ' + e.message); } render(); };
+  if (re) re.onclick = async () => { try { await D.sincronizar(); aviso(D.rechazados().length ? 'Enviado. Hay registros rechazados por el Sheet.' : 'Enviado ✓'); } catch (e) { aviso('No se pudo enviar. ' + (D.esErrorServidor(e) ? e.message + '.' : 'Sin conexión: ' + e.message), 6000); } render(); };
 }
 
 function filaEquipo(q) {
@@ -933,13 +1006,21 @@ async function cargarDatos(avisar = false) {
     if (!location.hash.startsWith('#/entrenar') && !location.hash.startsWith('#/cerrar') && !location.hash.startsWith('#/evaluacion')) render();
     return true;
   } catch (e) {
-    if (avisar || !D.datos()) aviso('No pude leer el Sheet: ' + e.message, 4000);
+    // Un error del Apps Script se avisa siempre; la falta de conexión solo si se pidió actualizar o no hay datos
+    if (D.esErrorServidor(e)) aviso('No pude leer el Sheet. ' + e.message + '.', 6000);
+    else if (e.rechazado) aviso('No pude leer el Sheet. El Apps Script respondió con un error: ' + e.message, 6000);
+    else if (avisar || !D.datos()) aviso('No pude leer el Sheet: sin conexión (' + e.message + ').', 4000);
     return false;
   }
 }
 
-window.addEventListener('online', () => D.sincronizar().catch(() => {}));
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && !document.body.classList.contains('entrenando')) cargarDatos(); });
+window.addEventListener('online', () => D.sincronizar().catch(e => { if (D.esErrorServidor(e)) aviso('No se pudo enviar. ' + e.message + '.', 6000); }));
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') return;
+  // cargarDatos() ya intenta enviar la cola; durante el entrenamiento solo se envía, sin recargar la vista.
+  if (!document.body.classList.contains('entrenando')) cargarDatos();
+  else D.sincronizar().catch(() => {});
+});
 document.addEventListener('touchstart', T.desbloquearAudio, { once: true, passive: true });
 
 if ('serviceWorker' in navigator && !D.esDemo()) navigator.serviceWorker.register('sw.js').catch(() => {});

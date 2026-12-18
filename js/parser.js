@@ -110,7 +110,16 @@ function claveEjercicio(nombre) {
 
 function tipoBloque(nombre, params, ejercicios) {
   const n = nombre.toLowerCase();
-  if (/finisher/.test(n)) return params.trabajo ? 'intervalos' : (params.amrap ? 'amrap' : (params.series ? 'series' : 'texto'));
+  if (/finisher/.test(n)) {
+    if (params.trabajo) return 'intervalos';
+    if (params.amrap) return 'amrap';
+    if (params.series) return 'series';
+    // "Finisher (10 min):" con lista y sin más datos: temporizador de 10 min contando rondas
+    if (ejercicios.length && params.minutos) return 'amrap';
+    return ejercicios.length ? 'lista' : 'texto';
+  }
+  // "AMRAP (12 min):" / "Circuito (tantas rondas como puedas en 15 min):" con lista
+  if (params.amrap && params.minutos && ejercicios.length && !params.series && !params.trabajo) return 'amrap';
   if (ejercicios.length && params.series) return 'series';
   if (ejercicios.length) return 'lista';
   if (params.series) return 'series';
@@ -171,6 +180,11 @@ function finalizar(b) {
   // "8 × (2 min trote + 1 min caminata)" o "colgado activo 2 × 30 s, ..." quedan como texto.
   const unaLinea = !b.lineas.length && b.detalle && b.detalle.match(/^\s*(\d+)\s*×\s*\d/);
   if (!b.lineas.length) { p.series = unaLinea ? +unaLinea[1] : null; p.descanso = unaLinea ? p.descanso : null; }
+  // "Finisher AMRAP (10 min):": el AMRAP puede venir en el nombre y no en el paréntesis
+  if (/\bamrap\b|tantas rondas/i.test(b.nombre)) {
+    p.amrap = true;
+    if (!p.minutos) p.minutos = leerParametros(b.nombre).minutos; // "Finisher AMRAP 10 min:"
+  }
   b.params = p;
   b.ejercicios = b.lineas.map(leerEjercicio);
   b.tipo = tipoBloque(b.nombre, p, b.ejercicios);

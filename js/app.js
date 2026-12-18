@@ -3,7 +3,7 @@ import * as D from './datos.js';
 import * as T from './temporizador.js';
 import { vistaComida } from './comida.js';
 
-const VERSION = '1.2.0';
+const VERSION = '1.2.2';
 const $vista = document.getElementById('vista');
 const claveEj = _interno.claveEjercicio;
 
@@ -187,8 +187,20 @@ function render() {
   document.querySelectorAll('.tabs a').forEach(a => a.classList.toggle('activa', a.dataset.tab === tab));
   $vista.classList.remove('con-barra');
   fn(...args);
+  marcarSync();
   if (!render.mismaRuta) window.scrollTo(0, 0);
 }
+
+// Indicador en la pestaña «Más»: ámbar con registros por enviar, rojo si el Sheet rechazó alguno.
+function marcarSync() {
+  const mas = document.querySelector('.tabs a[data-tab="mas"]');
+  if (!mas) return;
+  const n = D.pendientes(), r = D.rechazados().length;
+  mas.classList.toggle('con-cola', !!n && !r);
+  mas.classList.toggle('con-error', !!r);
+  mas.setAttribute('aria-label', 'Más' + (r ? ` · ${r} rechazado(s)` : n ? ` · ${n} por enviar` : ''));
+}
+window.addEventListener('entreno-cola', marcarSync);
 let rutaAnterior = '';
 window.addEventListener('hashchange', () => { render.mismaRuta = location.hash === rutaAnterior; rutaAnterior = location.hash; render(); });
 
@@ -597,11 +609,19 @@ function vistaCerrar(idConQuery) {
     }
     const previas = (D.datos()?.registro || []).filter(x => x.fecha < s.Fecha);
     const recs = recordsDe(series.map(x => ({ ...x, fecha: s.Fecha })), previas);
-    const res = await D.enviar({ tipo: 'sesion', fecha: s.Fecha, sesion: tipo(s), estado, dolor: estado === 'Saltado' ? '' : dolor, series });
+    // enviar() deja el registro en la cola antes de esperar a la red: se puede borrar la sesión
+    // en curso y salir de inmediato, así no queda a medias si iOS suspende la app.
+    const envio = D.enviar({ tipo: 'sesion', fecha: s.Fecha, sesion: tipo(s), estado, dolor: estado === 'Saltado' ? '' : dolor, series });
     if (propia) D.guardar('activa', null);
-    const base = res.enviado ? 'Guardado en el Sheet ✓' : 'Sin conexión: se enviará cuando vuelva internet.';
-    aviso(recs.length ? `🏆 ${recs.length === 1 ? 'Nuevo récord' : recs.length + ' récords nuevos'} · ${base}` : base, recs.length ? 4000 : 2600);
+    const trofeo = recs.length ? `🏆 ${recs.length === 1 ? 'Nuevo récord' : recs.length + ' récords nuevos'} · ` : '';
+    aviso(trofeo + 'Guardado ✓', recs.length ? 4000 : 2600);
     location.hash = '#/sesion/' + id;
+    const ruta = '#/sesion/' + id;
+    envio.then(res => {
+      if (res.enviado) return;
+      aviso(trofeo + D.avisoNoEnviado(res), 4000);
+      if (res.rechazado && location.hash === ruta) render();
+    });
   };
 }
 
@@ -808,6 +828,10 @@ function graficaLinea(pts, unidad = '', yMaxFijo = null, limite = null) {
 function vistaMas() {
   const d = D.datos();
   let html = cabecera('Más');
+  const nRech = D.rechazados().length, nCola = D.pendientes();
+  if (nRech || nCola) html += `<a class="tarjeta" href="#/ajustes" style="display:block;border-color:var(${nRech ? '--rojo' : '--ambar'})">
+    <b>${nRech ? `${nRech} registro(s) rechazados por el Sheet` : `${nCola} registro(s) por enviar`}</b>
+    <div class="meta">${nRech ? 'No se guardaron. Toca para ver el motivo, reintentar o descartar.' : 'Se envían solos cuando haya conexión. Toca para enviar ahora.'}</div></a>`;
   if (d) {
     const ev = d.evaluacion || [];
     html += `<h2>Evaluación mensual</h2><div class="tarjeta"><div class="tabla-wrap"><table>
@@ -826,7 +850,7 @@ function vistaMas() {
 function vistaEvaluacion() {
   const d = D.datos();
   if (!d) { location.hash = '#/mas'; return; }
-  const ev = d.evaluacion;
+  const ev = d.evaluacion?.length ? d.evaluacion : [['Prueba', 'Unidad']];
   const enc = ev[0];
   // Primera columna (desde la 3.ª) sin datos; si no hay, se crea "Mes N"
   let col = -1;
@@ -847,7 +871,7 @@ function vistaEvaluacion() {
     if (!Object.keys(valores).length) { aviso('Escribe al menos un resultado.'); return; }
     ev2.target.disabled = true;
     const res = await D.enviar({ tipo: 'evaluacion', columna: nombreCol, valores });
-    aviso(res.enviado ? 'Evaluación guardada ✓' : 'Sin conexión: se enviará cuando vuelva internet.');
+    aviso(res.enviado ? 'Evaluación guardada ✓' : D.avisoNoEnviado(res), res.rechazado ? 4500 : undefined);
     location.hash = '#/mas';
   };
 }
@@ -874,6 +898,11 @@ function vistaAjustes() {
   </div>
   `;
   if (D.pendientes()) html += `<div class="tarjeta" style="margin-top:12px"><b>${D.pendientes()} registro(s) por enviar</b><button class="boton ancho" id="reintentar" style="margin-top:10px">Enviar ahora</button></div>`;
+  const rech = D.rechazados();
+  if (rech.length) html += `<div class="tarjeta" style="margin-top:12px"><b>${rech.length} registro(s) rechazados por el Sheet</b>
+    <div class="meta">No se guardaron y ya no bloquean los demás envíos.</div>
+    ${rech.map(r => `<div class="meta">· ${esc(r.envio.fecha || '')} ${esc(r.envio.sesion || r.envio.comida || r.envio.columna || r.envio.tipo)}: ${esc(r.error)}</div>`).join('')}
+    <div style="display:flex;gap:8px;margin-top:10px"><button class="boton" id="reintentar-rech" style="flex:1">Reintentar</button><button class="boton" id="descartar-rech" style="flex:1">Descartar</button></div></div>`;
   if (D.configurada()) {
     html += `<h2>Mi equipo</h2><div class="tarjeta"><div class="meta">Aparece como botones en los ejercicios con peso: un toque llena los kg de las series que faltan.</div>
       <div id="lista-equipo">${equipo().map((q, i) => filaEquipo(q, i)).join('')}</div>
@@ -911,8 +940,16 @@ function vistaAjustes() {
     const ok = await cargarDatos(true);
     if (ok) location.hash = '#/hoy';
   };
+  const dr = document.getElementById('descartar-rech');
+  if (dr) dr.onclick = () => { if (confirm('¿Descartar los registros rechazados? No se guardarán en el Sheet.')) { D.descartarRechazados(); render(); } };
+  const rr = document.getElementById('reintentar-rech');
+  if (rr) rr.onclick = async () => {
+    try { await D.reintentarRechazados(); aviso(D.rechazados().length ? 'El Sheet los volvió a rechazar.' : 'Enviado ✓'); }
+    catch (e) { aviso('No se pudo enviar: ' + e.message); }
+    render();
+  };
   const re = document.getElementById('reintentar');
-  if (re) re.onclick = async () => { try { await D.sincronizar(); aviso('Enviado ✓'); } catch (e) { aviso('No se pudo enviar: ' + e.message); } render(); };
+  if (re) re.onclick = async () => { try { await D.sincronizar(); aviso(D.rechazados().length ? 'Enviado. Hay registros rechazados por el Sheet.' : 'Enviado ✓'); } catch (e) { aviso('No se pudo enviar: ' + e.message); } render(); };
 }
 
 function filaEquipo(q) {
@@ -939,7 +976,12 @@ async function cargarDatos(avisar = false) {
 }
 
 window.addEventListener('online', () => D.sincronizar().catch(() => {}));
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && !document.body.classList.contains('entrenando')) cargarDatos(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') return;
+  // cargarDatos() ya intenta enviar la cola; durante el entrenamiento solo se envía, sin recargar la vista.
+  if (!document.body.classList.contains('entrenando')) cargarDatos();
+  else D.sincronizar().catch(() => {});
+});
 document.addEventListener('touchstart', T.desbloquearAudio, { once: true, passive: true });
 
 if ('serviceWorker' in navigator && !D.esDemo()) navigator.serviceWorker.register('sw.js').catch(() => {});

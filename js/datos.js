@@ -1,6 +1,6 @@
 // Datos: configuración, caché local, cola de envíos sin conexión y comunicación con el Apps Script.
 
-const K = { cfg: 'entreno.cfg', datos: 'entreno.datos', cola: 'entreno.cola', activa: 'entreno.activa' };
+const K = { cfg: 'entreno.cfg', datos: 'entreno.datos', cola: 'entreno.cola', activa: 'entreno.activa', rechazados: 'entreno.rechazados' };
 
 // En modo demo los datos van aparte para no mezclarlos con los del Sheet.
 const claveDe = clave => clave === 'datos' && esDemo() ? 'entreno.demo' : (K[clave] || clave);
@@ -11,7 +11,15 @@ export function leer(clave, def = null) {
 export function guardar(clave, valor) {
   if (valor === null || valor === undefined) localStorage.removeItem(claveDe(clave));
   else localStorage.setItem(claveDe(clave), JSON.stringify(valor));
+  if (clave === 'cola' || clave === 'rechazados') avisarCola();
 }
+
+// Avisa a la interfaz que cambió el estado de la cola (para el indicador de sincronización).
+function avisarCola() {
+  try { window.dispatchEvent(new Event('entreno-cola')); } catch {}
+}
+
+const LIMITE_MS = 20000; // tiempo máximo de espera por llamada al Apps Script
 
 export const esDemo = () => new URLSearchParams(location.search).has('demo');
 export const config = () => leer('cfg', {});
@@ -34,17 +42,43 @@ export const datos = () => leer('datos', null);
 
 async function llamar(cuerpo) {
   const { url, token } = config();
-  // text/plain evita la petición previa CORS que Apps Script no responde
-  const r = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-    body: JSON.stringify({ ...cuerpo, token }),
-    redirect: 'follow',
-  });
-  if (!r.ok) throw new Error('HTTP ' + r.status);
-  const j = await r.json();
-  if (!j.ok) throw new Error(j.error || 'Error del servidor');
+  // Con señal débil una petición puede quedar colgada: se corta a los 20 s.
+  const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const reloj = ctrl ? setTimeout(() => ctrl.abort(), LIMITE_MS) : null;
+  let r, j;
+  try {
+    // text/plain evita la petición previa CORS que Apps Script no responde
+    r = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ ...cuerpo, token }),
+      redirect: 'follow',
+      signal: ctrl?.signal,
+    });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    j = await r.json();
+  } catch (e) {
+    if (e?.name === 'AbortError') throw new Error('El Sheet tardó demasiado en responder');
+    throw e;
+  } finally { clearTimeout(reloj); }
+  if (!j.ok) {
+    // El servidor respondió pero no aceptó el envío: no es un problema de conexión
+    const e = new Error(j.error || 'Error del servidor');
+    e.rechazado = true;
+    throw e;
+  }
   return j;
+}
+
+// Envíos recientes (en memoria) para volver a aplicarlos si una lectura del Sheet
+// empezó antes de que el servidor los registrara.
+let secuencia = 0;
+let recientes = [];          // { n, envio }
+const lecturas = new Set();  // secuencia al iniciar cada lectura en curso
+
+function podarRecientes() {
+  const min = lecturas.size ? Math.min(...lecturas) : secuencia;
+  recientes = recientes.filter(r => r.n > min);
 }
 
 export async function cargar() {
@@ -57,11 +91,20 @@ export async function cargar() {
     guardar('datos', d);
     return d;
   }
-  await sincronizar();
-  const j = await llamar({ tipo: 'leer' });
-  // Volver a aplicar lo que siga en cola para no "perder" registros recién hechos
+  // Si el envío falla (sin conexión) igual se intenta leer; lo pendiente se vuelve a aplicar abajo.
+  try { await sincronizar(); } catch {}
+  const desde = secuencia;
+  lecturas.add(desde);
+  let j;
+  try { j = await llamar({ tipo: 'leer' }); } finally { lecturas.delete(desde); }
+  // Volver a aplicar lo que siga en cola y lo enviado mientras se leía,
+  // para no "perder" registros o checks recién hechos.
   const d = j.datos;
-  for (const e of leer('cola', [])) aplicarLocal(d, e);
+  const cola = leer('cola', []);
+  const enCola = new Set(cola.map(e => e.id));
+  const otraVez = [...cola, ...recientes.filter(r => r.n > desde && !enCola.has(r.envio.id)).map(r => r.envio)];
+  for (const e of otraVez) { try { aplicarLocal(d, e); } catch (err) { console.warn('No se pudo aplicar en local', err); } }
+  podarRecientes();
   guardar('datos', d);
   return d;
 }
@@ -109,14 +152,32 @@ export function moverDemo(d, hoy) {
 // Guarda un envío: se aplica de inmediato en el teléfono y se manda cuando haya conexión.
 export async function enviar(envio) {
   envio.id = envio.id || (Date.now().toString(36) + Math.random().toString(36).slice(2, 7));
+  // Primero se encola (para no perderlo aunque falle lo demás) y después se aplica en local.
+  // Todo esto ocurre antes del primer await: quien llame puede seguir sin esperar a la red.
+  if (!esDemo()) {
+    recientes.push({ n: ++secuencia, envio });
+    const cola = leer('cola', []);
+    cola.push(envio);
+    guardar('cola', cola);
+  }
   const d = datos();
-  if (d) { aplicarLocal(d, envio); guardar('datos', d); }
+  if (d) {
+    try { aplicarLocal(d, envio); guardar('datos', d); }
+    catch (e) { console.warn('No se pudo aplicar en local', e); }
+  }
   if (esDemo()) return { enviado: true };
-  const cola = leer('cola', []);
-  cola.push(envio);
-  guardar('cola', cola);
-  try { await sincronizar(); return { enviado: true }; } catch { return { enviado: false }; }
+  try { await sincronizar(); } catch { return { enviado: false }; }
+  const r = rechazados().find(x => x.envio.id === envio.id);
+  if (!r) return { enviado: true };
+  // El cambio local no llegó al Sheet: se vuelve a leer para no mostrar algo que no se guardó.
+  try { await cargar(); } catch {}
+  return { enviado: false, rechazado: r.error };
 }
+
+// Mensaje para el usuario cuando un envío no llegó al Sheet.
+export const avisoNoEnviado = res => res.rechazado
+  ? 'El Sheet rechazó el registro: ' + res.rechazado + '. Revísalo en Más.'
+  : 'Sin conexión: se enviará cuando vuelva internet.';
 
 let sincronizando = null;
 export function sincronizar() {
@@ -125,18 +186,60 @@ export function sincronizar() {
   sincronizando = (async () => {
     let cola = leer('cola', []);
     while (cola.length) {
-      const j = await llamar(cola[0]);
-      cola = leer('cola', []).slice(1);
+      const envio = cola[0];
+      let j = null;
+      try {
+        j = await llamar(envio);
+      } catch (e) {
+        // Sin conexión: se deja en cola y se reintenta más tarde.
+        // Rechazado por el Sheet: se aparta para no bloquear el resto.
+        if (!e.rechazado) { programarReintento(); throw e; }
+        apartar(envio, e.message);
+      }
+      cola = leer('cola', []).filter(x => x.id !== envio.id);
       guardar('cola', cola);
-      if (j.datos && !cola.length) guardar('datos', j.datos);
+      if (j && j.datos && !cola.length) guardar('datos', j.datos);
     }
+    espera = 0;
   })().finally(() => { sincronizando = null; });
   return sincronizando;
 }
+
+// Reintento automático con espera creciente (30 s, 1, 2, 4… hasta 10 min) mientras haya cola.
+// En iOS el evento 'online' casi nunca llega, así que no basta con esperarlo.
+let espera = 0, reintento = null;
+function programarReintento() {
+  if (reintento || typeof setTimeout === 'undefined') return;
+  espera = Math.min(espera ? espera * 2 : 30000, 600000);
+  reintento = setTimeout(() => {
+    reintento = null;
+    if (pendientes()) sincronizar().catch(() => {});
+  }, espera);
+}
 export const pendientes = () => leer('cola', []).length;
+
+// Envíos que el Sheet rechazó: se guardan aparte para que el usuario los vea y descarte.
+export const rechazados = () => leer('rechazados', []);
+function apartar(envio, error) {
+  const lista = rechazados().filter(x => x.envio.id !== envio.id);
+  lista.push({ envio, error, fecha: new Date().toISOString() });
+  guardar('rechazados', lista.slice(-20));
+  recientes = recientes.filter(r => r.envio.id !== envio.id);
+}
+export function descartarRechazados() { guardar('rechazados', null); }
+// Vuelve a poner en cola los rechazados (por ejemplo, después de corregir el Sheet).
+export function reintentarRechazados() {
+  const r = rechazados();
+  if (!r.length) return Promise.resolve();
+  guardar('cola', [...leer('cola', []), ...r.map(x => x.envio)]);
+  guardar('rechazados', null);
+  return sincronizar();
+}
 
 function aplicarLocal(d, e) {
   if (e.tipo === 'sesion') {
+    d.sesiones = d.sesiones || [];
+    d.registro = d.registro || [];
     const s = d.sesiones.find(x => x.Fecha === e.fecha && x['Tipo de sesión'] === e.sesion);
     if (s) {
       if (e.estado) s.Estado = e.estado;
@@ -151,7 +254,7 @@ function aplicarLocal(d, e) {
     if (!r) { r = { Fecha: e.fecha, Comida: e.comida }; al.registro.push(r); }
     Object.assign(r, { 'Opción': e.opcion, Extra: e.extra, Kcal: String(e.kcal), 'Proteína (g)': String(e.prot), Hecho: e.hecho, Actualizado: new Date().toISOString().slice(0, 16).replace('T', ' ') });
   } else if (e.tipo === 'evaluacion') {
-    const m = d.evaluacion;
+    const m = d.evaluacion = d.evaluacion?.length ? d.evaluacion : [['Prueba', 'Unidad']];
     let c = m[0].indexOf(e.columna);
     if (c < 0) { c = m[0].length; m.forEach((f, i) => { f[c] = i === 0 ? e.columna : ''; }); }
     for (const f of m.slice(1)) if (e.valores[f[0]] !== undefined) f[c] = e.valores[f[0]];

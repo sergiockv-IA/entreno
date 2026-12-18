@@ -44,6 +44,8 @@ export const EXTRAS_POST = ['+ 1 banano', '+ Papa', '+ Arroz'];
 const vacio = () => ({ plan: [], opciones: [], config: {}, registro: [] });
 const alDe = d => ({ ...vacio(), ...(d?.alimentacion || {}) });
 export const cfg = (a, k) => { const n = num(a.config?.[k]); return isNaN(n) ? 0 : n; };
+// Acepta Sí, Si, sí, TRUE (casilla de verificación), x o 1.
+export const esHecho = v => /^(s[ií]|true|verdadero|x|1)$/i.test(String(v ?? '').trim());
 const saltada = s => String(s.Estado || '').trim().toLowerCase() === 'saltado';
 const activa = o => !/^no$/i.test(String(o.Activa || '').trim());
 export const opcionesDe = (a, tipo) => a.opciones.filter(o => o.Tipo === tipo && activa(o));
@@ -80,24 +82,26 @@ export function diaComida(d, fecha) {
   const extraDom = cardioDomingo(ses, fecha);
   const kExtra = cfg(a, 'kcal_extra_entreno');
   const lista = extraDom ? [...COMIDAS, MERIENDA_EXTRA] : COMIDAS;
-  const meriendas = []; // [nombre comida, opción] en orden
+  const meriendas = []; // [nombre comida, opción, hecha] en orden
   const comidas = [];
+  // Opciones ya registradas en alguna merienda del día: la sugerencia de las demás no las repite.
+  const regMeriendas = lista.filter(c => c.tipo === 'Merienda').map(c => regDe(a, fecha, c.nombre)?.['Opción']).filter(Boolean);
 
   for (const c of lista) {
     const r = regDe(a, fecha, c.nombre);
     const base = { kcal: cfg(a, 'kcal_' + c.clave), prot: cfg(a, 'prot_' + c.clave) };
-    const it = { ...c, base, hecho: r?.Hecho === 'Sí', registrada: !!r, postEntreno: !!entreno && c.nombre === 'Merienda 2', extra: r?.Extra || '' };
+    const it = { ...c, base, hecho: esHecho(r?.Hecho), registrada: !!r, postEntreno: !!entreno && c.nombre === 'Merienda 2', extra: r?.Extra || '' };
     const kR = num(r?.Kcal), pR = num(r?.['Proteína (g)']);
 
     if (c.tipo) {
       const ops = opcionesDe(a, c.tipo);
-      const ocupadas = c.tipo === 'Merienda' ? meriendas.map(m => m[1]) : [];
+      const ocupadas = c.tipo === 'Merienda' ? [...meriendas.map(m => m[1]), ...regMeriendas] : [];
       let nombre = r?.['Opción'] || ultimaOpcion(a, c.nombre, fecha);
       if (!r && (!nombre || ocupadas.includes(nombre) || !ops.some(o => o.Nombre === nombre))) {
         nombre = (ops.find(o => !ocupadas.includes(o.Nombre)) || ops[0])?.Nombre || '';
       }
       const op = a.opciones.find(o => o.Tipo === c.tipo && o.Nombre === nombre);
-      if (c.tipo === 'Merienda') meriendas.push([c.nombre, nombre]);
+      if (c.tipo === 'Merienda') meriendas.push([c.nombre, nombre, it.hecho]);
       if (!it.postEntreno) it.extra = '';
       it.opcion = nombre;
       it.desc = op ? op['Descripción'] + (it.extra ? ` ${it.extra}` : '') : (nombre || 'Sin opciones en el catálogo');
@@ -120,7 +124,7 @@ export function diaComida(d, fecha) {
     }
     comidas.push(it);
   }
-  // Meriendas ya usadas por las otras meriendas del día (no se repiten).
+  // Opciones de las otras meriendas del día: solo bloquean si ya están hechas.
   for (const it of comidas) if (it.tipo === 'Merienda') it.otras = meriendas.filter(m => m[0] !== it.nombre);
 
   const meta = comidas.reduce((s, c) => s + c.base.kcal, 0) + (entreno ? kExtra : 0);
@@ -287,16 +291,19 @@ function vistaCambiar(d, nombre) {
 
   if (it.tipo) {
     const ops = opcionesDe(a, it.tipo);
-    const usada = n => it.otras?.find(m => m[1] === n);
+    const otraDe = n => it.otras?.find(m => m[1] === n);
+    // Se bloquea la opción que otra merienda ya comió; si todas lo están, no se bloquea ninguna.
+    const libre = ops.some(o => !otraDe(o.Nombre)?.[2]);
+    const usada = n => libre && otraDe(n)?.[2] ? otraDe(n) : null;
     if (usada(cambio.opcion) || !ops.some(o => o.Nombre === cambio.opcion)) cambio.opcion = ops.find(o => !usada(o.Nombre))?.Nombre || '';
     html += `<h2>Opciones de ${it.tipo === 'Desayuno' ? 'desayuno' : 'merienda'}</h2>`;
     html += ops.length ? ops.map(o => {
-      const u = usada(o.Nombre);
+      const u = usada(o.Nombre), plan = !u && otraDe(o.Nombre);
       const s = o.Nombre === cambio.opcion;
       return `<button class="com-op${s ? ' sel' : ''}" data-op="${esc(o.Nombre)}" ${u ? 'disabled' : ''} aria-pressed="${s}">
         <span class="radio" aria-hidden="true"></span>
         <span class="com-txt"><b>${esc(o.Nombre)}</b><span class="com-desc">${esc(o['Descripción'])}</span></span>
-        <span class="com-kcal">${u ? `<small>Ya la comiste en ${esc(minuscula(u[0]))}</small>` : `<b>${miles(num(o.Kcal) || 0)} kcal</b><small>≈ ${Math.round(num(o['Proteína (g)']) || 0)} g</small>`}</span>
+        <span class="com-kcal">${u ? `<small>Ya la comiste en ${esc(minuscula(u[0]))}</small>` : `<b>${miles(num(o.Kcal) || 0)} kcal</b><small>${plan ? `Planeada para ${esc(minuscula(plan[0]))}` : `≈ ${Math.round(num(o['Proteína (g)']) || 0)} g`}</small>`}</span>
       </button>`;
     }).join('') : '<div class="tarjeta meta">No hay opciones activas en "Opciones comida".</div>';
     const op = ops.find(o => o.Nombre === cambio.opcion);
@@ -309,10 +316,10 @@ function vistaCambiar(d, nombre) {
       <label class="campo-et" for="otro">¿Comiste otra cosa? Escríbela</label>
       <input class="campo izq" id="otro" value="${esc(cambio.texto)}" placeholder="Ej.: pasta con pollo" autocomplete="off"></div>`;
     kcal = it.base.kcal; prot = it.base.prot;
-    etiqueta = cambio.texto || it.plato || nombre;
+    etiqueta = cambio.texto.trim() || it.plato;
   }
-  const corto = etiqueta.length > 26 ? etiqueta.slice(0, 25) + '…' : etiqueta;
-  html += `<div class="barra-accion"><button class="boton lima" id="usar" ${etiqueta ? '' : 'disabled'}>Usar «${esc(corto)}» · ${miles(kcal)} kcal · ≈ ${Math.round(prot)} g</button></div>`;
+  const textoUsar = t => t ? `Usar «${t.length > 26 ? t.slice(0, 25) + '…' : t}» · ${miles(kcal)} kcal · ≈ ${Math.round(prot)} g` : (it.tipo ? 'Elige una opción' : 'Escribe qué comiste');
+  html += `<div class="barra-accion"><button class="boton lima" id="usar" ${etiqueta ? '' : 'disabled'}>${esc(textoUsar(etiqueta))}</button></div>`;
   ctx.vista.innerHTML = html;
   ctx.vista.classList.add('con-barra');
 
@@ -322,8 +329,9 @@ function vistaCambiar(d, nombre) {
   const campo = ctx.vista.querySelector('#otro');
   if (campo) campo.oninput = () => {
     cambio.texto = campo.value;
-    const t = campo.value.trim() || it.plato || nombre;
-    ctx.vista.querySelector('#usar').textContent = `Usar «${t.length > 26 ? t.slice(0, 25) + '…' : t}» · ${miles(kcal)} kcal · ≈ ${Math.round(prot)} g`;
+    const t = campo.value.trim() || it.plato, usar = ctx.vista.querySelector('#usar');
+    usar.textContent = textoUsar(t);
+    usar.disabled = !t;
   };
   const plan = ctx.vista.querySelector('#usar-plan');
   if (plan) plan.onclick = () => { cambio.texto = it.plato; otra(); };
@@ -435,7 +443,7 @@ function vistaPeso(d) {
     <div style="margin-top:8px">${REGLAS.map((r, i) => `<div class="com-regla${i === regla ? ' activa' : ''}"><span>${r[0]}</span><b>${r[1]}</b></div>`).join('')}</div>
     ${regla < 0 ? '<div class="meta" style="margin-top:8px;font-size:13px">Faltan semanas seguidas con pesajes para aplicar una regla.</div>' : ''}</div>`;
 
-  const u = comp.at(-1);
+  const u = comp.filter(r => !isNaN(num(r['Peso (kg)']))).at(-1);
   if (u) {
     const g = num(u['Grasa (%)']), m = num(u['Masa magra (kg)']);
     html += `<div class="tarjeta com-ultima"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>

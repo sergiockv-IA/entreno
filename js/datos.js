@@ -74,11 +74,17 @@ const isoDe = x => `${x.getFullYear()}-${pad(x.getMonth() + 1)}-${pad(x.getDate(
 const fechaDe = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
 const sumarDias = (s, n) => { const x = fechaDe(s); x.setDate(x.getDate() + n); return isoDe(x); };
 const lunesISO = s => sumarDias(s, -((fechaDe(s).getDay() + 6) % 7));
-// Se puede fijar el día con ?demo&hoy=AAAA-MM-DD (igual que en Alimentación)
-const hoyDemo = () => {
+// En modo demo se puede fijar el día con ?demo&hoy=AAAA-MM-DD (para capturas y pruebas). Fechas imposibles se ignoran.
+export function ahora() {
   const q = new URLSearchParams(location.search).get('hoy');
-  return /^\d{4}-\d{2}-\d{2}$/.test(q || '') ? q : isoDe(new Date());
-};
+  if (esDemo() && /^\d{4}-\d{2}-\d{2}$/.test(q || '') && isoDe(fechaDe(q)) === q) {
+    const x = new Date(), f = fechaDe(q);
+    f.setHours(x.getHours(), x.getMinutes(), x.getSeconds());
+    return f;
+  }
+  return new Date();
+}
+const hoyDemo = () => isoDe(ahora());
 
 export function moverDemo(d, hoy) {
   const ancla = d.demoHoy || hoy;

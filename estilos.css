@@ -358,3 +358,10 @@ label.campo-et { display: block; font-size: 13px; color: var(--suave); margin: 1
 .com-regla span { flex: 1; color: var(--suave); } .com-regla b { width: 118px; flex: none; font-weight: 600; }
 .com-regla.activa { border-color: var(--lima); background: var(--tarjeta-2); } .com-regla.activa b { color: var(--lima); }
 .com-ultima { display: flex; align-items: center; gap: 12px; } .com-ultima > div { flex: 1; min-width: 0; } .com-ultima .meta { font-size: 13px; }
+
+/* Comida: confirmación en la fila recién guardada y botón para quitar la selección */
+.com-fila.recien { animation: com-recien 1.6s ease-out; }
+@keyframes com-recien { 0%, 40% { border-color: var(--lima); box-shadow: 0 0 0 2px rgba(198,242,90,.25); } 100% { border-color: var(--borde); box-shadow: none; } }
+.com-guardado { color: var(--lima); font-size: 12px; font-weight: 600; margin-top: 2px; animation: com-guardado 3s forwards; }
+@keyframes com-guardado { 0%, 75% { opacity: 1; } 100% { opacity: 0; } }
+.com-quitar { width: 100%; margin-top: 12px; }

@@ -1,4 +1,4 @@
-// Sección Alimentación: lógica del día (funciones puras, probadas en dev/probar-comida.mjs) y pantallas.
+// Sección Alimentación: lógica del día (funciones puras) y pantallas.
 // Todos los números (kcal, proteína, extras, peso base y meta) salen de la hoja "Config alimentación".
 
 import * as D from './datos.js';
@@ -183,11 +183,8 @@ let abierto = null;           // Semana: día expandido
 let semSel = 0;               // Semana: 0 = esta semana, 1 = próxima
 let cambio = null;            // Cambiar comida: { clave, opcion, extra, texto }
 
-// En modo demostración se puede fijar el día con ?demo&hoy=AAAA-MM-DD
-const hoy = () => {
-  const q = new URLSearchParams(location.search).get('hoy');
-  return D.esDemo() && /^\d{4}-\d{2}-\d{2}$/.test(q || '') ? q : iso(new Date());
-};
+// En modo demostración se puede fijar el día con ?demo&hoy=AAAA-MM-DD (ver D.ahora)
+const hoy = () => iso(D.ahora());
 
 export function vistaComida(vista, args, c) {
   ctx = { ...c, vista };

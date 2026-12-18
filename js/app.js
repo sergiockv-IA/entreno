@@ -12,7 +12,7 @@ const claveEj = _interno.claveEjercicio;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const pad = n => String(n).padStart(2, '0');
 const iso = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-const hoyISO = () => iso(new Date());
+const hoyISO = () => iso(D.ahora());
 const aFecha = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
 const DIAS = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'];
 const MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
@@ -164,7 +164,7 @@ function semana(ses, ini) {
 function racha(ses) {
   if (!ses.length) return { semanas: 0 };
   const primera = aFecha([...ses].sort((a, b) => a.Fecha.localeCompare(b.Fecha))[0].Fecha);
-  let ini = lunes(new Date()); ini.setDate(ini.getDate() - 7);
+  let ini = lunes(D.ahora()); ini.setDate(ini.getDate() - 7);
   let n = 0;
   while (ini >= lunes(primera)) {
     const w = semana(ses, ini);
@@ -225,7 +225,7 @@ function vistaHoy() {
   const ses = [...d.sesiones].sort((a, b) => a.Fecha.localeCompare(b.Fecha));
   const activa = D.leer('activa');
   const proxima = ses.find(s => s.Fecha >= hoy && claseEstado(estadoDe(s)) === 'pendiente');
-  const ahora = new Date();
+  const ahora = D.ahora();
   const saludo = ahora.getHours() < 12 ? 'Buenos días' : ahora.getHours() < 19 ? 'Buenas tardes' : 'Buenas noches';
 
   let html = cabecera(saludo, `${DIAS[ahora.getDay()]} ${ahora.getDate()} de ${MESES_L[ahora.getMonth()]}`);
@@ -257,7 +257,7 @@ function vistaHoy() {
   }
 
   // Racha y semana actual (idea 7)
-  const l = lunes(new Date());
+  const l = lunes(D.ahora());
   const w = semana(ses, l);
   if (w.de.length) {
     const rc = racha(ses);
@@ -644,7 +644,7 @@ function vistaCalendario(mesTxt) {
   if (!d) { $vista.innerHTML = cabecera('Calendario') + '<div class="vacio">Cargando…</div>'; return; }
   // Acepta "AAAA-MM"; un mes fuera de rango (00, 13…) se normaliza y uno ilegible cae al mes actual
   const mt = /^(\d{4})-(\d{1,2})$/.exec(mesTxt || '');
-  const base = mt ? new Date(+mt[1], +mt[2] - 1, 1) : new Date();
+  const base = mt ? new Date(+mt[1], +mt[2] - 1, 1) : D.ahora();
   const y = base.getFullYear(), m = base.getMonth();
   const prev = new Date(y, m - 1, 1), sig = new Date(y, m + 1, 1);
   const mesRuta = x => `#/calendario/${x.getFullYear()}-${pad(x.getMonth() + 1)}`;
@@ -697,7 +697,7 @@ let progresoSel = null, progresoModo = 'peso';
 function vistaProgreso() {
   const d = datos();
   if (!d) { $vista.innerHTML = cabecera('Progreso') + '<div class="vacio">Cargando…</div>'; return; }
-  const ahora = new Date(), hoy = hoyISO();
+  const ahora = D.ahora(), hoy = hoyISO();
   const mesPref = hoy.slice(0, 7);
   const delMes = d.sesiones.filter(s => s.Fecha.startsWith(mesPref));
   const hechasMes = delMes.filter(s => ['hecho', 'parcial'].includes(claseEstado(estadoDe(s)))).length;
@@ -766,7 +766,7 @@ function vistaProgreso() {
   // Récords personales
   const marcas = mejoresMarcas();
   if (marcas.length) {
-    const hace7 = iso(new Date(Date.now() - 7 * 864e5));
+    const hace7 = iso(new Date(D.ahora().getTime() - 7 * 864e5));
     html += `<h2>Récords personales</h2><div class="tarjeta">${marcas.slice(0, 12).map(m => {
       // "Nuevo" solo si la marca superó registros anteriores (no la primera vez que haces el ejercicio)
       const f = m.peso ? m.fPeso : m.fReps;

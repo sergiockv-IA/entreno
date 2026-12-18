@@ -2,12 +2,15 @@
 
 const K = { cfg: 'entreno.cfg', datos: 'entreno.datos', cola: 'entreno.cola', activa: 'entreno.activa', rechazados: 'entreno.rechazados' };
 
+// En modo demo los datos van aparte para no mezclarlos con los del Sheet.
+const claveDe = clave => clave === 'datos' && esDemo() ? 'entreno.demo' : (K[clave] || clave);
+
 export function leer(clave, def = null) {
-  try { const v = localStorage.getItem(K[clave] || clave); return v ? JSON.parse(v) : def; } catch { return def; }
+  try { const v = localStorage.getItem(claveDe(clave)); return v ? JSON.parse(v) : def; } catch { return def; }
 }
 export function guardar(clave, valor) {
-  if (valor === null || valor === undefined) localStorage.removeItem(K[clave] || clave);
-  else localStorage.setItem(K[clave] || clave, JSON.stringify(valor));
+  if (valor === null || valor === undefined) localStorage.removeItem(claveDe(clave));
+  else localStorage.setItem(claveDe(clave), JSON.stringify(valor));
   if (clave === 'cola' || clave === 'rechazados') avisarCola();
 }
 
@@ -96,9 +99,11 @@ function podarRecientes() {
 
 export async function cargar() {
   if (esDemo()) {
-    if (datos()) return datos();
-    const r = await fetch('../dev/ejemplo.json');
-    const d = await r.json();
+    const hoy = hoyDemo();
+    if (datos()?.demoSemana === lunesISO(hoy)) return datos();
+    const r = await fetch('dev/ejemplo.json');
+    if (!r.ok) throw new Error('No encontré dev/ejemplo.json (HTTP ' + r.status + ')');
+    const d = moverDemo(await r.json(), hoy);
     guardar('datos', d);
     return d;
   }
@@ -117,6 +122,46 @@ export async function cargar() {
   for (const e of otraVez) { try { aplicarLocal(d, e); } catch (err) { console.warn('No se pudo aplicar en local', err); } }
   podarRecientes();
   guardar('datos', d);
+  return d;
+}
+
+/* ---------- Modo demo ---------- */
+// dev/ejemplo.json trae fechas alrededor de "demoHoy". Se corren semanas enteras (para no cambiar el día
+// de la semana) hasta la semana actual, y lo que quede en el futuro vuelve a estar pendiente.
+const pad = n => String(n).padStart(2, '0');
+const isoDe = x => `${x.getFullYear()}-${pad(x.getMonth() + 1)}-${pad(x.getDate())}`;
+const fechaDe = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+const sumarDias = (s, n) => { const x = fechaDe(s); x.setDate(x.getDate() + n); return isoDe(x); };
+const lunesISO = s => sumarDias(s, -((fechaDe(s).getDay() + 6) % 7));
+// En modo demo se puede fijar el día con ?demo&hoy=AAAA-MM-DD (para capturas y pruebas). Fechas imposibles se ignoran.
+export function ahora() {
+  const q = new URLSearchParams(location.search).get('hoy');
+  if (esDemo() && /^\d{4}-\d{2}-\d{2}$/.test(q || '') && isoDe(fechaDe(q)) === q) {
+    const x = new Date(), f = fechaDe(q);
+    f.setHours(x.getHours(), x.getMinutes(), x.getSeconds());
+    return f;
+  }
+  return new Date();
+}
+const hoyDemo = () => isoDe(ahora());
+
+export function moverDemo(d, hoy) {
+  const ancla = d.demoHoy || hoy;
+  const n = Math.round((fechaDe(lunesISO(hoy)) - fechaDe(lunesISO(ancla))) / 864e5);
+  const mover = f => (f && /^\d{4}-\d{2}-\d{2}/.test(f) ? sumarDias(f.slice(0, 10), n) + f.slice(10) : f);
+  const al = d.alimentacion;
+  for (const s of d.sesiones || []) {
+    s.Fecha = mover(s.Fecha);
+    if (s.Fecha >= hoy) { s.Estado = ''; s['Dolor rodilla (0–10)'] = ''; }
+  }
+  d.registro = (d.registro || []).map(r => ({ ...r, fecha: mover(r.fecha) })).filter(r => r.fecha < hoy);
+  d.composicion = (d.composicion || []).map(r => ({ ...r, Fecha: mover(r.Fecha) })).filter(r => r.Fecha <= hoy);
+  if (al) {
+    for (const p of al.plan || []) p.Fecha = mover(p.Fecha);
+    al.registro = (al.registro || []).map(r => ({ ...r, Fecha: mover(r.Fecha), Actualizado: mover(r.Actualizado) })).filter(r => r.Fecha < hoy || (r.Fecha === hoy && r.Comida === 'Desayuno'));
+  }
+  d.leido = mover(d.leido);
+  d.demoSemana = lunesISO(hoy);
   return d;
 }
 
